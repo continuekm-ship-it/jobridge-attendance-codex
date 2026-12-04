@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ja"
+      xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>POC-02 利用者情報入力</title>
+    <style>
+        .error {
+            color: red;
+        }
+    </style>
+</head>
+<body>
+    <h1>POC-02 MVC・Thymeleaf</h1>
+
+    <h2>利用者情報入力</h2>
+
+    <form th:action="@{/poc/mvc}"
+          th:object="${form}"
+          method="post">
+
+        <p>
+            <label for="userCode">利用者コード</label>
+            <input type="text"
+                   th:field="*{userCode}">
+        </p>
+
+        <p class="error"
+           th:if="${#fields.hasErrors('userCode')}"
+           th:errors="*{userCode}">
+        </p>
+
+        <p>
+            <label for="userName">利用者氏名</label>
+            <input type="text"
+                   th:field="*{userName}">
+        </p>
+
+        <p class="error"
+           th:if="${#fields.hasErrors('userName')}"
+           th:errors="*{userName}">
+        </p>
+
+        <button type="submit">送信</button>
+
+    </form>
+
+    <p>勤怠管理システム技術検証</p>
+</body>
+</html>

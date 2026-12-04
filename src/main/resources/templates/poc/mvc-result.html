@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ja"
+      xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>POC-02 処理結果</title>
+</head>
+<body>
+    <h1>POC-02 MVC・Thymeleaf</h1>
+
+    <h2>処理成功</h2>
+
+    <p>
+        利用者コード：
+        <span th:text="${result.userCode()}"></span>
+    </p>
+
+    <p>
+        利用者氏名：
+        <span th:text="${result.userName()}"></span>
+    </p>
+
+    <p>疑似登録が完了しました。</p>
+
+    <a th:href="@{/poc/mvc}">入力画面へ戻る</a>
+</body>
+</html>
