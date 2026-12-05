@@ -1,60 +1,37 @@
 # POC-04 Flyway技術検証
 
-## 1. 検証目的
+## 状態
 
-MariaDBのDB構造をバージョン管理されたSQLで
-構築・変更できることを検証する。
+2026-12-05 技術検証完了・FW-D01〜D18承認、Flyway正式採用。
+検証対象コミット: `47f80c5` (`feature/poc04-flyway`)。
+本番環境の安全性保証、mainへの統合、正式設計書への反映は別工程。
 
-## 2. 検証環境
+## 検証環境
 
-- Java 25
-- Spring Boot 4.1.3
-- Flyway Core 12.4.0
-- Flyway MySQL 12.4.0
-- MariaDB Connector/J 3.5.11
+- 自宅: Windows、Java 25.0.4.1、Spring Boot 4.1.3、MariaDB 10.11.19、Connector/J 3.5.11、Flyway Core/MySQL 12.4.0。
+- 学校: 依存関係取得・DBなし通常テストのみ。FlywayによるDB変更なし。
+- 自宅DBは127.0.0.1:3306。架空データのみ。
 
-## 3. 専用環境候補
+## ファイル
 
-- DB: jobridge_attendance_flyway_poc
-- Profile: poc-flyway
-- Account: jobridge_flyway_poc
+- `migration/V001__create_poc_table.sql`: 初期テーブル。
+- `migration/V002__add_poc_column.sql`: status追加。
+- [検証結果](RESULTS.md)
+- [再現手順](REPRODUCTION.md)
+- [承認済み設計方針](DECISIONS.md)
 
-## 4. マイグレーションSQL
+## 安全管理
 
-- V001: 初期テーブル構築
-- V002: statusカラム追加
+通常設定は `spring.flyway.enabled=false`、`spring.flyway.clean-disabled=true`、`spring.sql.init.mode=never`。
+移行は専用DB・専用アカウントで明示的に実行する。rootでアプリを動かさない。
+検証用SQLを正式運用DBに適用しない。clean、履歴の直接編集、適用済みSQLの変更は禁止。
+異常系V003/V004は一時フォルダ限定。通常のmigrationフォルダに追加しない。
+認証情報はGit、コマンド引数、報告ログに記載しない。
 
-SQLはdocs/poc04/migrationに配置する。
-通常の自動実行対象とは分離する。
-
-## 5. 自宅PCでの検証予定
-
-1. 専用DBと専用権限を準備する。
-2. 接続先と安全設定を確認する。
-3. V001を適用する。
-4. 再実行時に重複適用されないことを確認する。
-5. V002を追加適用する。
-6. 移行履歴とテーブル定義を確認する。
-7. チェックサム変更の検出を確認する。
-8. 移行失敗時の動作を確認する。
-
-具体的な実行設定は安全性確認後に決定する。
-
-## 6. 安全管理
+## 検証上の制約
 
 - 学校PCではDB構造を変更しない。
-- 既存POC-03のDBを変更しない。
-- 正式運用DBに接続しない。
-- Flywayのclean操作は禁止する。
-- 認証情報はGitに登録しない。
-- 架空データのみ使用する。
+- 既存のPOC-03専用DBを変更しない。
+- 正式運用DBには接続しない。
 
-## 7. 検証状況
-
-- 依存関係取得: 合格
-- DBなし通常テスト: 1件合格
-- MariaDB実接続: 未検証
-- マイグレーション実行: 未検証
-- 正式採用: 未決定
-
-関連管理ID: POC-04, ENV-09, CR-054
+関連管理ID: POC-04、ENV-09、CR-054。
