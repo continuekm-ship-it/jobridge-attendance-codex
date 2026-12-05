@@ -78,3 +78,32 @@ application-prod.yaml
 *.bak
 Thumbs.db
 .DS_Store
+
+# ==================================================
+# MariaDB database files
+# CDX-IGN-01
+# ==================================================
+*.ibd
+*.frm
+*.MAI
+*.MAD
+ibdata*
+ib_logfile*
+aria_log*
+
+# ==================================================
+# Database dumps and backups
+# CDX-IGN-02
+# ==================================================
+*.dump
+*.sql.gz
+*.sql.zip
+/dumps/
+/db-dumps/
+
+# ==================================================
+# MariaDB / MySQL client configuration
+# CDX-IGN-03
+# ==================================================
+.my.cnf
+.mylogin.cnf
