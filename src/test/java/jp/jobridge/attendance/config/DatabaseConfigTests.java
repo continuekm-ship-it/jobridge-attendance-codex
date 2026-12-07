@@ -199,4 +199,19 @@ public class DatabaseConfigTests {
                 .web(WebApplicationType.NONE)
                 .properties("spring.main.banner-mode=off", "logging.level.root=off");
     }
+    @Test
+    void defaultContextHasNoDatabaseInfrastructure() {
+        try (var context = application().run()) {
+            assertEquals(0, context.getEnvironment().getActiveProfiles().length);
+            assertDatabaseInfrastructureAbsent(context);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"spring.datasource.driver-class-name", "spring.datasource.hikari.jdbc-url",
+            "spring.datasource.hikari.connection-init-sql", "spring.flyway.locations",
+            "spring.sql.init.schema-locations"})
+    void rejectsAdditionalNonEnumerableConnectionKeys(String key) {
+        rejectsKnownKeysInNonEnumerableSourcesWithoutReadingTheirValues(key);
+    }
 }

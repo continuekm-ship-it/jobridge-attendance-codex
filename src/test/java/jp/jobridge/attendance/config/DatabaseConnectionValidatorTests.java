@@ -94,4 +94,15 @@ class DatabaseConnectionValidatorTests {
                 () -> DatabaseConnectionValidator.validateConnection(policy, url, username, password));
         assertEquals(reason.name(), failure.getMessage());
     }
+    @Test
+    void candidateDevAndTestValuesArePureValidationOnly() {
+        for (String profile : new String[]{"dev", "test"}) {
+            String url = "jdbc:mariadb://127.0.0.1:3307/jobridge_attendance_" + profile;
+            String user = "jobridge_" + profile + "_app";
+            String migrator = "jobridge_" + profile + "_migrator";
+            var policy = new AllowedConnection(url, user, migrator);
+            assertDoesNotThrow(() -> DatabaseConnectionValidator.validateConnection(policy, url, user, PASSWORD));
+            assertRejected(Reason.USERNAME_NOT_ALLOWED, policy, url, migrator, PASSWORD);
+        }
+    }
 }

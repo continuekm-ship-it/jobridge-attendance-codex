@@ -22,7 +22,13 @@ final class DatabaseConnectionValidator {
             List.of("jobridge.db.url", "jobridge.db.username", "jobridge.db.password");
     private static final List<String> FORBIDDEN_CONNECTION_KEYS = List.of(
             "spring.datasource.url", "spring.datasource.username", "spring.datasource.password",
-            "spring.datasource.jndi-name", "spring.flyway.url", "spring.flyway.user", "spring.flyway.password");
+            "spring.datasource.jndi-name", "spring.flyway.url", "spring.flyway.user", "spring.flyway.password",
+            "spring.datasource.driver-class-name", "spring.datasource.type",
+            "spring.datasource.hikari.jdbc-url", "spring.datasource.hikari.data-source-class-name",
+            "spring.datasource.hikari.data-source-jndi", "spring.datasource.hikari.username",
+            "spring.datasource.hikari.password", "spring.datasource.hikari.connection-init-sql",
+            "spring.flyway.locations", "spring.flyway.init-sqls", "spring.flyway.schemas",
+            "spring.sql.init.schema-locations", "spring.sql.init.data-locations");
     // 独立DBの承認までは、環境ごとの固定許可値を登録しない。
     private static final Map<String, AllowedConnection> ALLOWED_CONNECTIONS = Map.of();
     private static final Map<ConfigurationPropertyName, String> SAFE_SETTINGS = Map.of(
