@@ -15,7 +15,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class DatabaseSessionValidatorTests {
     static final DatabaseSessionValidator.Expected EXPECTED = new DatabaseSessionValidator.Expected(
-            "10.11.fake-MariaDB", "fake_db", "fake_app@127.0.0.1", "C:/fake/data/");
+            "10.11.fake-MariaDB", "fake_db", "fake_app@127.0.0.1", "C:/fake/data/",
+            DatabaseSessionValidator.SQL_MODES);
 
     static final class Fixture {
         final Connection connection = mock(Connection.class);
@@ -34,10 +35,41 @@ class DatabaseSessionValidatorTests {
             when(rows.next()).thenReturn(true, false);
             String[] values = {EXPECTED.version(), "3307", EXPECTED.schema(), EXPECTED.account(),
                     EXPECTED.dataDirectory(), "InnoDB", "1", "1",
-                    "STRICT_TRANS_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE", "REPEATABLE-READ",
-                    "utf8mb4", "utf8mb4", "utf8mb4", "+09:00", "1", "2"};
+                    "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE", "REPEATABLE-READ",
+                    "utf8mb4", "utf8mb4", "utf8mb4", "+09:00", "1", "2", "1", "1"};
             for (int i = 0; i < values.length; i++) { when(rows.getString(i + 1)).thenReturn(values[i]); }
         }
+    }
+
+    @Test
+    void initializesOnceBetweenTwoInspectionsAndAcceptsUnorderedModes() throws SQLException {
+        var f = new Fixture();
+        when(f.rows.next()).thenReturn(true, false, true, false);
+        when(f.rows.getString(9)).thenReturn("NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION,"
+                + "NO_AUTO_CREATE_USER,ERROR_FOR_DIVISION_BY_ZERO,STRICT_TRANS_TABLES");
+        new DatabaseSessionValidator().initialize(f.connection, EXPECTED);
+        var order = inOrder(f.statement);
+        order.verify(f.statement).executeQuery(anyString());
+        order.verify(f.statement).executeUpdate(DatabaseSessionValidator.INITIALIZE_SQL);
+        order.verify(f.statement).executeQuery(anyString());
+    }
+
+    @Test
+    void doesNotInitializeMismatchedIdentity() throws SQLException {
+        var f = new Fixture();
+        when(f.rows.getString(4)).thenReturn("other@fake");
+        assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> new DatabaseSessionValidator().initialize(f.connection, EXPECTED));
+        verify(f.statement, never()).executeUpdate(anyString());
+    }
+
+    @Test
+    void stopsBeforeSecondInspectionAfterInitializationFailure() throws SQLException {
+        var f = new Fixture();
+        when(f.statement.executeUpdate(DatabaseSessionValidator.INITIALIZE_SQL)).thenThrow(new SQLException());
+        assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> new DatabaseSessionValidator().initialize(f.connection, EXPECTED));
+        verify(f.statement).executeQuery(anyString());
     }
 
     @Test
@@ -57,11 +89,15 @@ class DatabaseSessionValidatorTests {
                 Arguments.of(5, "other", "DATA_DIRECTORY"), Arguments.of(6, "MyISAM", "STORAGE_ENGINE"),
                 Arguments.of(7, "0", "FOREIGN_KEYS"), Arguments.of(8, "0", "CHECK_CONSTRAINTS"),
                 Arguments.of(9, "STRICT_TRANS_TABLES", "SQL_MODE"),
-                Arguments.of(9, "STRICT_TRANS_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ALLOW_INVALID_DATES", "SQL_MODE"),
+                Arguments.of(9, "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION",
+                        "SQL_MODE"),
+                Arguments.of(9, "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE,ANSI_QUOTES", "SQL_MODE"),
+                Arguments.of(9, "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE,ALLOW_INVALID_DATES", "SQL_MODE"),
                 Arguments.of(10, "READ-COMMITTED", "ISOLATION"), Arguments.of(11, "ascii", "CHARACTER_SET"),
                 Arguments.of(12, "ascii", "CHARACTER_SET"), Arguments.of(13, null, "CHARACTER_SET"),
                 Arguments.of(14, "SYSTEM", "TIME_ZONE"), Arguments.of(15, "0", "AUTOCOMMIT"),
-                Arguments.of(16, "50", "LOCK_TIMEOUT"));
+                Arguments.of(16, "50", "LOCK_TIMEOUT"),
+                Arguments.of(17, "0", "FOREIGN_KEYS"), Arguments.of(18, "0", "CHECK_CONSTRAINTS"));
     }
 
     @ParameterizedTest

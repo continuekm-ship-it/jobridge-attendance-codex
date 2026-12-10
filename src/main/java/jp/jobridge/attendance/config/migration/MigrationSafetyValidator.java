@@ -67,6 +67,11 @@ final class MigrationSafetyValidator {
             if (!entry.getValue().equals(sha256(bytes))) {
                 throw rejected("MIGRATION_RESOURCE_HASH_MISMATCH");
             }
+            for (byte value : bytes) {
+                if (value == '\r') {
+                    throw rejected("MIGRATION_RESOURCE_ENCODING_INVALID");
+                }
+            }
             try {
                 String sql = StandardCharsets.UTF_8.newDecoder()
                         .onMalformedInput(CodingErrorAction.REPORT)

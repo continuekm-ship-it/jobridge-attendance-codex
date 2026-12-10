@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /** 接続済みセッションの検証。C-02Aでは偽JDBC接続だけで使用する。 */
 final class DatabaseSessionValidator {
@@ -15,18 +16,27 @@ final class DatabaseSessionValidator {
                    @@session.check_constraint_checks, @@session.sql_mode, @@session.tx_isolation,
                    @@session.character_set_client, @@session.character_set_connection,
                    @@session.character_set_results, @@session.time_zone,
-                   @@session.autocommit, @@session.innodb_lock_wait_timeout
+                   @@session.autocommit, @@session.innodb_lock_wait_timeout,
+                   @@global.foreign_key_checks, @@global.check_constraint_checks
             """;
     private static final int QUERY_TIMEOUT_SECONDS = 5;
+    static final Set<String> SQL_MODES = Set.of("STRICT_TRANS_TABLES", "ERROR_FOR_DIVISION_BY_ZERO",
+            "NO_AUTO_CREATE_USER", "NO_ENGINE_SUBSTITUTION", "NO_ZERO_DATE", "NO_ZERO_IN_DATE");
+    static final String INITIALIZE_SQL = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,"
+            + "NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE';";
 
     // 版・認証済みuser@host・datadirの実測値はC-02Bで確定する。実環境値はここに登録しない。
-    record Expected(String version, String schema, String account, String dataDirectory) { }
+    record Expected(String version, String schema, String account, String dataDirectory, Set<String> sqlModes) {
+        Expected {
+            sqlModes = sqlModes == null ? Set.of() : Set.copyOf(sqlModes);
+        }
+    }
 
     enum Reason {
         INVALID_EXPECTATION, CONNECTION_STATE, DATABASE_PRODUCT, SERVER_VERSION, PORT,
         SCHEMA, ACCOUNT, DATA_DIRECTORY, STORAGE_ENGINE, FOREIGN_KEYS, CHECK_CONSTRAINTS,
         SQL_MODE, ISOLATION, CHARACTER_SET, TIME_ZONE, AUTOCOMMIT, LOCK_TIMEOUT,
-        QUERY_RESULT, INSPECTION_FAILED, CONNECTION_RELEASE_FAILED
+        QUERY_RESULT, INSPECTION_FAILED, INITIALIZATION_FAILED, CONNECTION_RELEASE_FAILED
     }
 
     static final class Rejected extends IllegalStateException {
@@ -39,16 +49,34 @@ final class DatabaseSessionValidator {
 
     private static boolean hasText(String value) { return value != null && !value.isBlank(); }
 
-    private static boolean strictMode(String value) {
+    private static boolean strictMode(String value, Set<String> expected) {
         if (value == null) { return false; }
-        var modes = new HashSet<>(Arrays.asList(value.toUpperCase(Locale.ROOT).split(",", -1)));
+        var values = value.toUpperCase(Locale.ROOT).split(",", -1);
+        var modes = new HashSet<>(Arrays.asList(values));
         return modes.containsAll(List.of("STRICT_TRANS_TABLES", "NO_ZERO_DATE", "NO_ZERO_IN_DATE"))
-                && !modes.contains("ALLOW_INVALID_DATES");
+                && !modes.contains("ALLOW_INVALID_DATES") && values.length == modes.size()
+                && modes.equals(expected);
     }
 
     void validate(Connection connection, Expected expected) {
+        inspect(connection, expected, true);
+    }
+
+    void initialize(Connection connection, Expected expected) {
+        inspect(connection, expected, false);
+        try (var statement = connection.createStatement()) {
+            statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+            require(statement.executeUpdate(INITIALIZE_SQL) == 0, Reason.INITIALIZATION_FAILED);
+        } catch (SQLException | RuntimeException failure) {
+            throw new Rejected(Reason.INITIALIZATION_FAILED);
+        }
+        validate(connection, expected);
+    }
+
+    private void inspect(Connection connection, Expected expected, boolean checkSqlMode) {
         require(expected != null && hasText(expected.version()) && hasText(expected.schema())
-                && hasText(expected.account()) && hasText(expected.dataDirectory()), Reason.INVALID_EXPECTATION);
+                && hasText(expected.account()) && hasText(expected.dataDirectory())
+                && SQL_MODES.equals(expected.sqlModes()), Reason.INVALID_EXPECTATION);
         try {
             require(connection != null && !connection.isClosed() && connection.isValid(1), Reason.CONNECTION_STATE);
             require("MariaDB".equalsIgnoreCase(connection.getMetaData().getDatabaseProductName()),
@@ -68,7 +96,9 @@ final class DatabaseSessionValidator {
                     require("InnoDB".equalsIgnoreCase(rows.getString(6)), Reason.STORAGE_ENGINE);
                     require("1".equals(rows.getString(7)), Reason.FOREIGN_KEYS);
                     require("1".equals(rows.getString(8)), Reason.CHECK_CONSTRAINTS);
-                    require(strictMode(rows.getString(9)), Reason.SQL_MODE);
+                    if (checkSqlMode) {
+                        require(strictMode(rows.getString(9), expected.sqlModes()), Reason.SQL_MODE);
+                    }
                     require("REPEATABLE-READ".equalsIgnoreCase(rows.getString(10)), Reason.ISOLATION);
                     for (int column = 11; column <= 13; column++) {
                         require("utf8mb4".equalsIgnoreCase(rows.getString(column)), Reason.CHARACTER_SET);
@@ -76,6 +106,8 @@ final class DatabaseSessionValidator {
                     require("+09:00".equals(rows.getString(14)), Reason.TIME_ZONE);
                     require("1".equals(rows.getString(15)), Reason.AUTOCOMMIT);
                     require("2".equals(rows.getString(16)), Reason.LOCK_TIMEOUT);
+                    require("1".equals(rows.getString(17)), Reason.FOREIGN_KEYS);
+                    require("1".equals(rows.getString(18)), Reason.CHECK_CONSTRAINTS);
                     require(!rows.next(), Reason.QUERY_RESULT);
                 }
             }

@@ -22,8 +22,18 @@ class JobridgeAttendanceApplicationTests {
 
 	@Test
 	void contextLoads() {
-		assertArrayEquals(new String[0], environment.getActiveProfiles());
+		String requested = System.getProperty("spring.profiles.active");
+		String[] expected = switch (requested) {
+			case null -> new String[0];
+			case "unit" -> new String[]{"unit"};
+			default -> throw new AssertionError("Unexpected JVM profile input");
+		};
+		String[] active = environment.getActiveProfiles();
+		assertArrayEquals(expected, active, "Unexpected active Spring profiles");
 		DatabaseConfigTests.assertDatabaseInfrastructureAbsent(context);
+		System.out.println(requested == null
+				? "CT_PROFILE JVM=absent SPRING=empty"
+				: "CT_PROFILE JVM=unit SPRING=unit");
 	}
 
 	@Test

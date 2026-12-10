@@ -201,7 +201,8 @@ public class DatabaseConfigTests {
     }
     @Test
     void defaultContextHasNoDatabaseInfrastructure() {
-        try (var context = application().run()) {
+        var noOverrides = new org.springframework.core.env.MapPropertySource("default-fixture", Map.of());
+        try (var context = isolatedApplication(noOverrides).run()) {
             assertEquals(0, context.getEnvironment().getActiveProfiles().length);
             assertDatabaseInfrastructureAbsent(context);
         }
@@ -210,7 +211,7 @@ public class DatabaseConfigTests {
     @ParameterizedTest
     @ValueSource(strings = {"spring.datasource.driver-class-name", "spring.datasource.hikari.jdbc-url",
             "spring.datasource.hikari.connection-init-sql", "spring.flyway.locations",
-            "spring.sql.init.schema-locations"})
+            "spring.sql.init.schema-locations", "spring.flyway.unknown-option"})
     void rejectsAdditionalNonEnumerableConnectionKeys(String key) {
         rejectsKnownKeysInNonEnumerableSourcesWithoutReadingTheirValues(key);
     }

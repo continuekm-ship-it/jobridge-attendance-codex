@@ -6,7 +6,65 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 
-/** IMP01-T08–19: independent DB only. No connection implementation until C approval. */
+/**
+ * Independent database cases for IMP01-T08 through IMP01-T19.
+ *
+ * <p>Use the CASE_ID below as the stable key. Existing statement labels identify
+ * individual checks within a case. T06 and T07 belong to the separate migration trial.
+ * <pre>
+ * IMP01-T08-fk-restrict  t08ForeignKeysAndRestrict
+ * IMP01-T08-fk-definitions  t08AllForeignKeyDefinitions
+ * IMP01-T08-missing-parents  t08AllMissingParents
+ * IMP01-T09-users  t09_users
+ * IMP01-T09-staff  t09_staff
+ * IMP01-T09-terminals  t09_terminals
+ * IMP01-T09-user-schedules  t09_user_schedules
+ * IMP01-T09-daily-schedules  t09_daily_schedules
+ * IMP01-T09-user-status-history  t09_user_status_history
+ * IMP01-T09-attendance  t09_attendance
+ * IMP01-T09-attendance-history  t09_attendance_history
+ * IMP01-T09-qr-credentials  t09_qr_credentials
+ * IMP01-T09-qr-requests  t09_qr_requests
+ * IMP01-T09-qr-scan-state  t09_qr_scan_state
+ * IMP01-T09-operation-logs  t09_operation_logs
+ * IMP01-T09-settings  t09_settings
+ * IMP01-T09-backup-history  t09_backup_history
+ * IMP01-T10-boundaries  t10Boundaries
+ * IMP01-T11  t11ActiveAttendanceUnique
+ * IMP01-T12  t12RestoreConflict
+ * IMP01-T13  t13ActiveQrUnique
+ * IMP01-T14  t14CommitAcrossConnections
+ * IMP01-T15  t15FullRollback
+ * IMP01-T16  t16AtomicHistoryFullRollback
+ * IMP01-T17  t17OptimisticLock
+ * IMP01-T18  t18RowLockAndRegistration
+ * IMP01-T19-lock-timeout  t19LockTimeout
+ * IMP01-T19-deadlock  t19Deadlock
+ * IMP01-T09-extra-master-schedule  t09AdditionalMasterAndScheduleCases
+ * IMP01-T09-extra-attendance-history  t09AdditionalAttendanceAndHistoryCases
+ * IMP01-T09-extra-qr-operation  t09AdditionalQrAndOperationCases
+ * IMP01-T10-extra-boundaries  t10AdditionalBoundaries
+ * </pre>
+ *
+ * <p>For a future approved execution, provision one opaque, non-secret RUN_ID
+ * for all cases. The identifier is correlation data and grants no access.
+ * Each record links CASE_ID, RUN_ID, and the method to the expected and observed
+ * SQLState, vendor code, and constraint name. Record safe connection identifiers,
+ * start/end timestamps, monotonic elapsed time, expected and observed row state
+ * and counts, transaction outcome, retained synthetic rows, and verdict.
+ * Use NOT_RUN for unexecuted cases and UNKNOWN for unavailable observations.
+ * An unknown required constraint leaves the verdict pending. Correlate only
+ * approved constraint names through a separately reviewed extraction path.
+ * Keep raw exceptions, credentials, SQL values, and connection objects out of evidence.
+ *
+ * <p>Use unique synthetic fixtures. Roll back by default and record any committed
+ * rows retained for review. Physical deletion is prohibited. Concurrency evidence
+ * needs independent physical connections and measured wait behavior in addition
+ * to latch arrival. The limits are lock wait 2 s, synchronization and SQL 5 s,
+ * future 15 s, and test 30 s for the transaction cases. After verified full
+ * rollback, at most one retry may be considered for an approved infrastructure
+ * case. Authentication failures and unknown transaction outcomes are excluded.
+ */
 class FoundationDatabaseIT {
     private static final long NOW = 1764547200000L;
     private static final String DAY = "2026-01-15";
@@ -693,7 +751,8 @@ class FoundationDatabaseIT {
     }
     // C-02A: these cases remain unreachable until both fixed guards are separately approved.
     // Committed synthetic fixtures are retained; no physical delete or automatic retry.
-    private final String runId = token();
+    // A later approved execution must provision the shared RUN_ID before any fixture work.
+    private final String runId = null;
     private record Fixture(long u, long other, long staffId, long attendanceId) { }
 
     private static long connectionId(Connection c) throws SQLException {
