@@ -13,6 +13,290 @@ import org.junit.jupiter.api.Test;
 
 class ValidatingDataSourceTests {
     private static final String FAKE_SQL = "UPDATE fixture_example SET sample = ?";
+    private static final String C05_SCHEMA = "jobridge_attendance_test";
+    private static final String GET_LOCK = "SELECT GET_LOCK(?,10)";
+    private static final String RELEASE_LOCK = "SELECT RELEASE_LOCK('Flyway-123')";
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void c05Comp02_05_09_10_11_12_fixedCatalogFollowsFlywayTransactionOrder(boolean commit) throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = f.source(); var loan = source.getConnection()) {
+            loan.setCatalog(C05_SCHEMA);
+            loan.setAutoCommit(false);
+            assertFalse(loan.getAutoCommit());
+            loan.setCatalog(C05_SCHEMA);
+            if (commit) loan.commit();
+            else loan.rollback();
+            loan.setAutoCommit(true);
+            assertTrue(loan.getAutoCommit());
+            loan.close();
+            assertThrows(SQLException.class, () -> loan.setCatalog(C05_SCHEMA));
+            source.requireMigrationHealthy();
+        }
+        verify(f.jdbc.connection, never()).setCatalog(any());
+        verify(f.jdbc.connection, times(commit ? 1 : 0)).commit();
+        verify(f.jdbc.connection, times(commit ? 0 : 1)).rollback();
+        verify(f.jdbc.connection).setAutoCommit(true);
+        verifyNoInteractions(f.evict);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.NullAndEmptySource
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"jobridge_attendance_dev", "prod", "JOBRIDGE_ATTENDANCE_TEST"})
+    void c05Comp08_refusesOtherCatalogs(String catalog) throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = f.source(); var loan = source.getConnection()) {
+            assertThrows(SQLException.class, () -> loan.setCatalog(catalog));
+            assertThrows(IllegalStateException.class, source::requireMigrationHealthy);
+        }
+        verify(f.jdbc.connection, never()).setCatalog(any());
+        verify(f.evict).accept(f.jdbc.connection);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {3, 4, 7, 15})
+    void c05Comp03_04_rejectsDriftDuringAnActiveLoan(int column) throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = f.source(); var loan = source.getConnection()) {
+            loan.setAutoCommit(false);
+            when(f.jdbc.rows.getString(column)).thenReturn("unexpected");
+            assertThrows(SQLException.class, () -> loan.setCatalog(C05_SCHEMA));
+            assertThrows(SQLException.class, loan::commit);
+            loan.rollback();
+        }
+        verify(f.jdbc.connection, never()).setCatalog(any());
+        verify(f.jdbc.connection, never()).setAutoCommit(true);
+        verify(f.jdbc.connection, never()).commit();
+        verify(f.jdbc.connection).rollback();
+    }
+
+    @Test
+    void c05Comp01_03_rejectsUndeclaredAutocommitFalseOnLoan() throws SQLException {
+        var f = new MigrationFixture();
+        f.autoCommit.set(false);
+        try (var source = f.source()) {
+            assertThrows(SQLException.class, source::getConnection);
+            assertThrows(SQLException.class, source::getConnection);
+        }
+        verify(f.evict).accept(f.jdbc.connection);
+        verify(f.jdbc.connection, never()).setAutoCommit(anyBoolean());
+    }
+
+    @Test
+    void c05Comp06_16_rejectsAbsorbedRestoreFailureAndUnsafeReturn() throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = f.source(); var loan = source.getConnection()) {
+            loan.setAutoCommit(false);
+            loan.commit();
+            doThrow(new SQLException("fixture-secret")).when(f.jdbc.connection).setAutoCommit(true);
+            var failure = assertThrows(SQLException.class, () -> loan.setAutoCommit(true));
+            assertFalse(failure.toString().contains("fixture-secret"));
+            assertNull(failure.getCause());
+            assertThrows(IllegalStateException.class, source::requireMigrationHealthy);
+        }
+        verify(f.evict).accept(f.jdbc.connection);
+
+        var openTransaction = new MigrationFixture();
+        try (var source = openTransaction.source(); var loan = source.getConnection()) {
+            loan.setAutoCommit(false);
+            assertThrows(SQLException.class, loan::close);
+            assertThrows(IllegalStateException.class, source::requireMigrationHealthy);
+        }
+        verify(openTransaction.evict).accept(openTransaction.jdbc.connection);
+        verify(openTransaction.jdbc.connection, never()).setAutoCommit(true);
+    }
+
+    @Test
+    void c05Comp13_14_15_18_blocksReplayAndBusinessDdlAfterHistoryIndexFailure() throws SQLException {
+        var f = new MigrationFixture();
+        var other = new MigrationFixture();
+        var opens = new AtomicInteger();
+        var sql = mock(java.sql.Statement.class);
+        when(f.jdbc.connection.createStatement()).thenReturn(f.jdbc.statement, sql);
+        doThrow(new SQLException("fixture-secret")).when(sql).execute("CREATE INDEX fixture_idx");
+        try (var source = new ValidatingDataSource(() -> opens.getAndIncrement() == 0
+                    ? f.jdbc.connection : other.jdbc.connection, f.expected, f.evict, () -> { }, true, null, f.stop, true);
+                var loan = source.getConnection(); var statement = loan.createStatement()) {
+            // Model Flyway's history creation and its additional attempts after catching the error.
+            when(f.jdbc.connection.createStatement()).thenReturn(f.jdbc.statement);
+            loan.setAutoCommit(false);
+            statement.execute("CREATE TABLE fixture_history");
+            assertThrows(SQLException.class, () -> statement.execute("CREATE INDEX fixture_idx"));
+            assertThrows(SQLException.class, () -> statement.execute("CREATE INDEX fixture_idx"));
+            assertThrows(SQLException.class, () -> statement.execute("CREATE TABLE fixture_v001"));
+            assertThrows(SQLException.class, source::getConnection);
+            assertThrows(SQLException.class, loan::commit);
+            assertThrows(SQLException.class, () -> loan.setAutoCommit(true));
+            assertThrows(IllegalStateException.class, source::requireMigrationHealthy);
+            loan.rollback();
+        }
+        verify(sql).execute("CREATE TABLE fixture_history");
+        verify(sql).execute("CREATE INDEX fixture_idx");
+        verify(sql, never()).execute("CREATE TABLE fixture_v001");
+        verify(f.jdbc.connection).rollback();
+        verify(f.jdbc.connection, never()).commit();
+        verify(f.evict).accept(f.jdbc.connection);
+        assertEquals(1, opens.get());
+        verify(other.jdbc.connection, never()).isValid(anyInt());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"OK", "ACQUIRE_ZERO", "ACQUIRE_NULL", "ACQUIRE_EMPTY",
+            "UNREAD", "WRONG_TARGET", "RELEASE_ZERO", "RELEASE_EXCEPTION"})
+    void c05Comp17_checksBothLockResults(String scenario) throws SQLException {
+        var f = new MigrationFixture();
+        var acquire = mock(java.sql.PreparedStatement.class);
+        var release = mock(java.sql.PreparedStatement.class);
+        var acquired = mock(ResultSet.class);
+        var released = mock(ResultSet.class);
+        when(f.jdbc.connection.prepareStatement(GET_LOCK)).thenReturn(acquire);
+        when(f.jdbc.connection.prepareStatement(RELEASE_LOCK)).thenReturn(release);
+        when(acquire.executeQuery()).thenReturn(acquired);
+        when(acquired.next()).thenReturn(!"ACQUIRE_EMPTY".equals(scenario));
+        when(acquired.getInt(1)).thenReturn("ACQUIRE_ZERO".equals(scenario) ? 0 : 1);
+        when(acquired.wasNull()).thenReturn("ACQUIRE_NULL".equals(scenario));
+        when(release.execute()).thenReturn(true);
+        when(release.getResultSet()).thenReturn(released);
+        when(released.next()).thenReturn(true, false);
+        when(released.getInt(1)).thenReturn("RELEASE_ZERO".equals(scenario) ? 0 : 1);
+        if ("RELEASE_EXCEPTION".equals(scenario)) when(release.execute()).thenThrow(new SQLException("private"));
+        try (var source = f.source(); var loan = source.getConnection()) {
+            try (var statement = loan.prepareStatement(GET_LOCK)) {
+                statement.setString(1, "WRONG_TARGET".equals(scenario) ? "Flyway-456" : "Flyway-123");
+                try (var row = statement.executeQuery()) {
+                    if ("ACQUIRE_EMPTY".equals(scenario)) {
+                        assertThrows(SQLException.class, row::next);
+                    } else {
+                        assertTrue(row.next());
+                        if (scenario.startsWith("ACQUIRE")) {
+                            assertThrows(SQLException.class, () -> row.getInt(1));
+                        } else if (!"UNREAD".equals(scenario)) {
+                            assertEquals(1, row.getInt(1));
+                            assertEquals(1, row.getInt(1)); // Exactly one acquisition for repeated reads.
+                            try (var unlock = loan.prepareStatement(RELEASE_LOCK)) {
+                                if ("OK".equals(scenario)) assertTrue(unlock.execute());
+                                else assertThrows(SQLException.class, unlock::execute);
+                            }
+                        }
+                    }
+                }
+            }
+            loan.close();
+            if ("OK".equals(scenario)) source.requireMigrationHealthy();
+            else assertThrows(IllegalStateException.class, source::requireMigrationHealthy);
+        }
+        if ("WRONG_TARGET".equals(scenario)) verify(release, never()).execute();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SQL", "CATALOG_CHECK", "RESTART"})
+    void c05Rev01_endedLoanCannotBeginWorkOrRunAValidationSelect(String afterCommit) throws SQLException {
+        var f = new MigrationFixture();
+        var statement = mock(java.sql.Statement.class);
+        when(f.jdbc.connection.createStatement()).thenReturn(f.jdbc.statement, statement);
+        try (var source = f.source(); var loan = source.getConnection(); var sql = loan.createStatement()) {
+            when(f.jdbc.connection.createStatement()).thenReturn(f.jdbc.statement);
+            loan.setAutoCommit(false);
+            loan.commit();
+            long checks = mockingDetails(f.jdbc.statement).getInvocations().stream()
+                    .filter(call -> "executeQuery".equals(call.getMethod().getName())).count();
+            assertThrows(SQLException.class, () -> {
+                switch (afterCommit) {
+                    case "SQL" -> sql.execute("SELECT 1");
+                    case "CATALOG_CHECK" -> loan.setCatalog(C05_SCHEMA);
+                    case "RESTART" -> loan.setAutoCommit(false);
+                    default -> fail(afterCommit);
+                }
+            });
+            assertThrows(SQLException.class, () -> loan.setAutoCommit(true));
+            verify(f.jdbc.statement, times((int) checks)).executeQuery(anyString());
+        }
+        verify(statement, never()).execute(anyString());
+        verify(f.jdbc.connection, never()).setAutoCommit(true);
+    }
+
+    @Test
+    void c05Rev02_stopDuringValidationDoesNotDelegateItsNextQuery() throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = f.source(); var loan = source.getConnection()) {
+            clearInvocations(f.jdbc.statement);
+            when(f.jdbc.connection.getTransactionIsolation()).thenAnswer(ignored -> {
+                f.stop.migrationFailed();
+                return Connection.TRANSACTION_REPEATABLE_READ;
+            });
+            assertThrows(SQLException.class, () -> loan.setCatalog(C05_SCHEMA));
+            verify(f.jdbc.statement, never()).executeQuery(anyString());
+            assertThrows(SQLException.class, source::getConnection);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"BEGIN", "COMMIT", "ROLLBACK"})
+    void c05Rev01_failedDriverTransitionCannotAuthorizeRestoration(String phase) throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = f.source(); var loan = source.getConnection()) {
+            if ("BEGIN".equals(phase)) {
+                doThrow(new SQLException("uncertain")).when(f.jdbc.connection).setAutoCommit(false);
+                assertThrows(SQLException.class, () -> loan.setAutoCommit(false));
+            } else {
+                loan.setAutoCommit(false);
+                if ("COMMIT".equals(phase)) {
+                    doThrow(new SQLException("uncertain")).when(f.jdbc.connection).commit();
+                    assertThrows(SQLException.class, loan::commit);
+                    loan.rollback();
+                } else {
+                    doThrow(new SQLException("uncertain")).when(f.jdbc.connection).rollback();
+                    assertThrows(SQLException.class, loan::rollback);
+                }
+            }
+            assertThrows(SQLException.class, () -> loan.setAutoCommit(true));
+            assertThrows(IllegalStateException.class, source::requireMigrationHealthy);
+        }
+        verify(f.jdbc.connection, never()).setAutoCommit(true);
+        verify(f.evict).accept(f.jdbc.connection);
+    }
+    @Test
+    void c05Comp07_20_keepsNormalGuardCatalogRefusal() throws SQLException {
+        var f = new MigrationFixture();
+        try (var source = new ValidatingDataSource(() -> f.jdbc.connection, f.expected, f.evict,
+                () -> { }, true); var loan = source.getConnection()) {
+            assertThrows(SQLFeatureNotSupportedException.class, () -> loan.setCatalog(C05_SCHEMA));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> loan.setCatalog("other"));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> loan.setSchema(C05_SCHEMA));
+        }
+        verify(f.jdbc.connection, never()).setCatalog(any());
+    }
+
+    private static final class MigrationFixture {
+        final DatabaseSessionValidatorTests.Fixture jdbc;
+        final DatabaseSessionValidator.Expected expected;
+        final ValidatingDataSource.Stop stop = new ValidatingDataSource.Stop();
+        final java.util.function.Consumer<Connection> evict = mock();
+        final java.util.concurrent.atomic.AtomicBoolean autoCommit = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        MigrationFixture() throws SQLException {
+            jdbc = new DatabaseSessionValidatorTests.Fixture();
+            var original = DatabaseSessionValidatorTests.EXPECTED;
+            expected = new DatabaseSessionValidator.Expected(original.version(), C05_SCHEMA,
+                    "jobridge_test_migrator@localhost", original.dataDirectory(), original.sqlModes());
+            when(jdbc.rows.getString(3)).thenReturn(expected.schema());
+            when(jdbc.rows.getString(4)).thenReturn(expected.account());
+            when(jdbc.rows.getString(15)).thenAnswer(ignored -> autoCommit.get() ? "1" : "0");
+            when(jdbc.connection.getAutoCommit()).thenAnswer(ignored -> autoCommit.get());
+            doAnswer(call -> { autoCommit.set(call.getArgument(0)); return null; })
+                    .when(jdbc.connection).setAutoCommit(anyBoolean());
+            var cursor = new AtomicInteger();
+            when(jdbc.rows.next()).thenAnswer(ignored -> cursor.getAndIncrement() % 2 == 0);
+            var closed = new java.util.concurrent.atomic.AtomicBoolean();
+            doAnswer(ignored -> { closed.set(true); return null; }).when(jdbc.connection).close();
+            when(jdbc.connection.isClosed()).thenAnswer(ignored -> closed.get());
+        }
+
+        ValidatingDataSource source() {
+            return new ValidatingDataSource(() -> jdbc.connection, expected, evict, () -> { }, true, null, stop, true);
+        }
+    }
 
     @Test
     void stoppedHandoffDiscardsEvenAnAlreadyValidatedConnection() throws SQLException {

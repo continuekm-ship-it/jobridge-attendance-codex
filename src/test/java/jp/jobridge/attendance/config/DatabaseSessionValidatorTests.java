@@ -82,6 +82,25 @@ class DatabaseSessionValidatorTests {
         verify(f.connection, never()).close();
     }
 
+    @Test
+    void c05ExpectedAutocommitComesFromTheLoanAndBothObservationsMustAgree() throws SQLException {
+        var f = new Fixture();
+        when(f.connection.getAutoCommit()).thenReturn(false);
+        when(f.rows.getString(15)).thenReturn("0");
+        when(f.rows.next()).thenReturn(true, false, true, false);
+        var validator = new DatabaseSessionValidator();
+        validator.validateMigrationLoan(f.connection, EXPECTED, false);
+        assertEquals("AUTOCOMMIT", assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> validator.validate(f.connection, EXPECTED)).getMessage());
+        when(f.rows.getString(15)).thenReturn("1");
+        when(f.rows.next()).thenReturn(true, false);
+        assertEquals("AUTOCOMMIT", assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> validator.validateMigrationLoan(f.connection, EXPECTED, false)).getMessage());
+        verify(f.connection, never()).commit();
+        verify(f.connection, never()).rollback();
+        verify(f.connection, never()).setAutoCommit(anyBoolean());
+    }
+
     static Stream<Arguments> mismatches() {
         return Stream.of(
                 Arguments.of(1, "wrong", "SERVER_VERSION"), Arguments.of(2, "3306", "PORT"),

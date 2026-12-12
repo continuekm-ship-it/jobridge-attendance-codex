@@ -4,6 +4,11 @@ import java.sql.Connection;
 import java.sql.Driver;
 import java.sql.SQLException;
 import java.util.Properties;
+import java.util.Set;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
@@ -78,9 +83,25 @@ public final class DatabaseConnectionFactory {
                 }
             }
             operation.accept(source);
+            if (isC05(request.profile(), request.account())) source.requireMigrationHealthy();
         } catch (SQLException failure) {
             throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INSPECTION_FAILED);
         }
+    }
+
+    public static void requireC05MigrationHealthy(DataSource source) {
+        if (!(source instanceof ValidatingDataSource guarded)) {
+            throw new IllegalStateException("C05_MIGRATION_STOPPED");
+        }
+        guarded.requireMigrationHealthy();
+    }
+
+    public static void stopC05Migration(DataSource source) {
+        if (source instanceof ValidatingDataSource guarded) guarded.stopMigration();
+    }
+
+    static boolean isC05(String profile, String account) {
+        return "test".equals(profile) && "jobridge_test_migrator@localhost".equals(account);
     }
 
     private static ValidatingDataSource preparePool(String profile, String username, String password,
@@ -115,36 +136,69 @@ public final class DatabaseConnectionFactory {
         }
 
         HikariConfig config = prepareConfiguration();
+        boolean c05 = migration && isC05(profile, expected.account());
+        MigrationPhysical migrationPhysical = c05 ? new MigrationPhysical(stop) : null;
         Properties driverProperties = new Properties();
         driverProperties.putAll(config.getDataSourceProperties());
         driverProperties.setProperty("user", principal);
         driverProperties.setProperty("password", password);
         config.getDataSourceProperties().clear();
         var physical = new ValidatingDataSource(
-                () -> initializePhysical(driver, url, driverProperties, expected, stop),
-                expected, connection -> { }, () -> { }, false, null, stop);
+                () -> migrationPhysical == null ? initializePhysical(driver, url, driverProperties, expected, stop, null)
+                        : migrationPhysical.open(driver, url, driverProperties, expected),
+                expected, connection -> { }, () -> { }, false, null, stop, c05);
         config.setDataSource(physical);
         // Lazy construction permits cleanup even when pool startup subsequently fails.
         var pool = new HikariDataSource();
         config.copyStateTo(pool);
+        Runnable shutdown = c05 ? () -> {
+            try {
+                migrationPhysical.shutdown(pool);
+            } finally {
+                driverProperties.remove("password");
+            }
+        } : pool::close;
         return new ValidatingDataSource(pool::getConnection, expected,
-                pool::evictConnection, pool::close, true, migration ? null : ApprovedJdbcOperations.APPLICATION, stop);
+                pool::evictConnection, shutdown, true, migration ? null : ApprovedJdbcOperations.APPLICATION, stop, c05);
     }
 
     private static Connection initializePhysical(Driver driver, String url, Properties properties,
-            DatabaseSessionValidator.Expected expected, ValidatingDataSource.Stop stop) throws SQLException {
+            DatabaseSessionValidator.Expected expected, ValidatingDataSource.Stop stop,
+            Set<Connection> migrationPhysical) throws SQLException {
         Connection connection;
         try (var connect = stop.admit(ValidatingDataSource.Stop.Admission.CONNECT)) {
             var arguments = (Properties) properties.clone();
-            connect.delegate();
-            connection = driver.connect(url, arguments);
+            if (migrationPhysical == null) {
+                connect.delegate();
+                connection = driver.connect(url, arguments);
+            } else {
+                connect.delegateMigration();
+                try {
+                    connection = driver.connect(url, arguments);
+                    if (connection == null) throw new SQLException("C05_MIGRATION_PHYSICAL");
+                    migrationPhysical.add(connection);
+                } catch (SQLException | RuntimeException failure) {
+                    stop.migrationFailed();
+                    throw new SQLException("C05_MIGRATION_PHYSICAL");
+                } finally {
+                    arguments.remove("password");
+                }
+            }
         }
         // Initialization is separately admitted, so a stopped connect cannot start it.
         try (var initialization = stop.admit()) {
-            initialization.delegate();
-            new DatabaseSessionValidator().initialize(connection, expected);
-            return connection;
+            if (migrationPhysical == null) initialization.delegate();
+            else initialization.delegateMigration();
+            var validator = new DatabaseSessionValidator();
+            if (migrationPhysical == null) {
+                validator.initialize(connection, expected);
+                return connection;
+            }
+            validator.initialize(connection, expected, stop::beginMigrationJdbc);
+            stop.beginMigrationJdbc();
+            return ValidatingDataSource.migrationPhysicalGuard(connection, stop);
         } catch (SQLException | RuntimeException failure) {
+            if (migrationPhysical != null) stop.migrationFailed();
             if (connection != null) {
                 try {
                     connection.close();
@@ -153,7 +207,52 @@ public final class DatabaseConnectionFactory {
                     throw stop.rejection();
                 }
             }
+            if (migrationPhysical != null) throw new SQLException("C05_MIGRATION_INITIALIZATION");
             throw failure;
+        }
+    }
+
+    private static final class MigrationPhysical {
+        private final Set<Connection> physical = Collections.synchronizedSet(
+                Collections.newSetFromMap(new IdentityHashMap<>()));
+        private final AtomicInteger opening = new AtomicInteger();
+        private final ValidatingDataSource.Stop stop;
+
+        MigrationPhysical(ValidatingDataSource.Stop stop) { this.stop = stop; }
+
+        Connection open(Driver driver, String url, Properties properties, DatabaseSessionValidator.Expected expected)
+                throws SQLException {
+            opening.incrementAndGet();
+            try {
+                return initializePhysical(driver, url, properties, expected, stop, physical);
+            } finally {
+                opening.decrementAndGet();
+            }
+        }
+
+        void shutdown(HikariDataSource pool) {
+            stop.retireMigration();
+            boolean failed = false;
+            try {
+                pool.close();
+            } catch (RuntimeException failure) {
+                failed = true;
+            }
+            failed |= opening.get() != 0;
+            List<Connection> tracked;
+            synchronized (physical) {
+                tracked = List.copyOf(physical);
+            }
+            for (Connection connection : tracked) {
+                try {
+                    if (!connection.isClosed()) connection.close();
+                    if (!connection.isClosed()) failed = true;
+                } catch (SQLException | RuntimeException failure) {
+                    failed = true;
+                }
+            }
+            if (failed) stop.releaseFailed();
+            if (stop.stopped()) throw new IllegalStateException("C05_MIGRATION_PHYSICAL_CLOSE_OR_STOP");
         }
     }
 

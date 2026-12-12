@@ -14,6 +14,51 @@ import org.springframework.core.env.Environment;
 
 class DatabaseConnectionFactoryTests {
     @Test
+    void c05Rev04_onlyTheFixedTestMigratorQualifies() {
+        assertTrue(DatabaseConnectionFactory.isC05("test", "jobridge_test_migrator@localhost"));
+        assertFalse(DatabaseConnectionFactory.isC05("test", "jobridge_test_migrator@fixture"));
+        assertFalse(DatabaseConnectionFactory.isC05("test", "jobridge_test_app@localhost"));
+        assertFalse(DatabaseConnectionFactory.isC05("dev", "jobridge_dev_migrator@localhost"));
+        assertFalse(DatabaseConnectionFactory.isC05("dev", "jobridge_test_migrator@localhost"));
+    }
+
+    @Test
+    void c05Rev04_physicalBoundaryBlocksNewCallsButKeepsCleanup() throws SQLException {
+        var stop = new ValidatingDataSource.Stop();
+        var connection = mock(Connection.class);
+        var guard = ValidatingDataSource.migrationPhysicalGuard(connection, stop);
+        stop.migrationFailed();
+        assertThrows(SQLException.class, guard::createStatement);
+        assertThrows(SQLException.class, guard::commit);
+        assertThrows(SQLException.class, () -> guard.setAutoCommit(true));
+        guard.rollback();
+        guard.close();
+        verify(connection).rollback();
+        verify(connection).close();
+        verify(connection, never()).createStatement();
+        verify(connection, never()).commit();
+        verify(connection, never()).setAutoCommit(anyBoolean());
+    }
+
+    @Test
+    @Timeout(10)
+    void c05Rev04_applicationPoolCannotAdoptTheMigrationException() throws SQLException {
+        String schema = "jobridge_attendance_test";
+        String account = "jobridge_test_app@localhost";
+        var fixture = poolFixture(schema, account);
+        Driver driver = mock(Driver.class);
+        when(driver.connect(anyString(), any())).thenReturn(fixture.connection);
+        try (var source = DatabaseConnectionFactory.preparePool("test", "jobridge_test_app", "fixture",
+                applicationExpectation(schema, account), driver); var loan = source.getConnection()) {
+            assertThrows(IllegalStateException.class, () -> DatabaseConnectionFactory.requireC05MigrationHealthy(source));
+            assertThrows(SQLException.class, () -> loan.setCatalog(schema));
+            DatabaseConnectionFactory.stopC05Migration(source);
+            assertFalse(loan.isClosed());
+        }
+        verify(fixture.connection, never()).setCatalog(any());
+    }
+
+    @Test
     @Timeout(10)
     void stopBetweenConnectAdmissionAndDelegationDoesNotAdmitInitialization() throws SQLException {
         Driver driver = mock(Driver.class);

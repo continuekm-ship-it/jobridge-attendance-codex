@@ -1,24 +1,209 @@
 package jp.jobridge.attendance.config.migration;
 
+import java.io.Console;
 import java.nio.charset.StandardCharsets;
 import java.sql.Driver;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
+import org.flywaydb.core.api.logging.Log;
+import org.flywaydb.core.api.logging.LogCreator;
+import org.flywaydb.core.internal.logging.multi.MultiLogCreator;
+import org.slf4j.ILoggerFactory;
+import org.slf4j.LoggerFactory;
+import ch.qos.logback.classic.LoggerContext;
 import jp.jobridge.attendance.config.DatabaseConnectionFactory;
 import jp.jobridge.attendance.config.migration.MigrationSafetyValidator.Target;
 
-/** Explicit migration entry point with an independent fixed refusal. */
+/** Explicit test-only migration entry point. */
 public final class FoundationMigrationTool {
     private FoundationMigrationTool() { }
 
+    // This switch gates the fixed test entry. Operator approval is still required at runtime.
+    private static final boolean C05_ENTRY_VERIFIED = true;
+    private static final class EntryRejected extends IllegalStateException {
+        private EntryRejected(String code) {
+            super(code, null);
+        }
+    }
+
+    private static final String[] C05_ARGS = {"--c05-t06", "--target=test"};
+    private static final String C05_ACCOUNT = "jobridge_test_migrator@localhost";
+    private static final String T06_CONFIRMATION = "APPROVE C05 T06 BKP-C05-PRE";
+    private static final String T07_CONFIRMATION = "APPROVE C05 T07";
+    private static final Pattern C05_VERSION = Pattern.compile("10\\.11\\.20-MariaDB(?:[-+][a-zA-Z0-9._+-]+)?");
+    private static final Pattern C05_DATADIR = Pattern.compile("[a-zA-Z]:[\\\\/][^\\p{Cntrl}]+[\\\\/]");
+    private static final Set<String> C05_SQL_MODES = Set.of("STRICT_TRANS_TABLES", "ERROR_FOR_DIVISION_BY_ZERO",
+            "NO_AUTO_CREATE_USER", "NO_ENGINE_SUBSTITUTION", "NO_ZERO_DATE", "NO_ZERO_IN_DATE");
+
     public static void main(String[] args) {
-        // Do not read credentials or initialize Flyway before separate approval.
-        throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        if (!Arrays.equals(args, C05_ARGS)) throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        if (!C05_ENTRY_VERIFIED) throw MigrationSafetyValidator.rejected("C05_ENTRY_VERIFICATION_PENDING");
+        Console console = System.console();
+        Terminal terminal = console == null ? null : new Terminal() {
+            @Override public boolean isTerminal() { return console.isTerminal(); }
+            @Override public String line(String prompt) { return console.readLine("%s", prompt); }
+            @Override public char[] password() { return console.readPassword("%s", "Test migrator password: "); }
+        };
+        EntryResult result = runEntry(args, terminal, FoundationMigrationTool::prepareEntry,
+                FoundationMigrationTool::runC05);
+        console.printf("C05 T06 PASS, migrationsExecuted=%d%n", result.firstApplied);
+        if (result.secondApplied != null) {
+            console.printf("C05 T07 PASS, migrationsExecuted=%d, validate=PASS%n", result.secondApplied);
+        } else {
+            console.printf("C05 T07 NOT_RUN%n");
+        }
+    }
+
+    interface Terminal {
+        boolean isTerminal();
+        String line(String prompt);
+        char[] password();
+    }
+
+    record EntryPreparation(VerifiedMigrationResourceProvider resources, C05MigrationVerification verification,
+            Driver driver) { }
+    record ServerExpectation(String version, String dataDirectory) { }
+    record EntryResult(int firstApplied, Integer secondApplied) { }
+
+    @FunctionalInterface
+    interface EntryOperation {
+        EntryResult run(ServerExpectation expectation, char[] password, EntryPreparation preparation, Terminal terminal);
+    }
+
+    static EntryResult runEntry(String[] args, Terminal terminal, Supplier<EntryPreparation> prepare,
+            EntryOperation operation) {
+        if (!Arrays.equals(args, C05_ARGS)) throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        try {
+            if (terminal == null || !terminal.isTerminal()) {
+                throw new EntryRejected("C05_CONSOLE_REQUIRED");
+            }
+            String version = terminal.line("Administrator-verified full MariaDB version: ");
+            String dataDirectory = terminal.line("Administrator-verified test datadir: ");
+            if (version == null || !C05_VERSION.matcher(version).matches()
+                    || dataDirectory == null || !C05_DATADIR.matcher(dataDirectory).matches()
+                    || Arrays.asList(dataDirectory.split("[\\\\/]")).contains("..")
+                    || Arrays.asList(dataDirectory.split("[\\\\/]")).contains(".")) {
+                throw new EntryRejected("C05_SERVER_EXPECTATION");
+            }
+            if (!T06_CONFIRMATION.equals(terminal.line(
+                    "Confirm authorized T06, administrator checks, empty test schema and BKP-C05-PRE. "
+                    + "Enter APPROVE C05 T06 BKP-C05-PRE: "))) {
+                throw new EntryRejected("C05_T06_NOT_APPROVED");
+            }
+            EntryPreparation prepared = prepare.get();
+            if (prepared == null) throw new EntryRejected("C05_ENTRY_PREPARATION");
+            char[] password = terminal.password();
+            if (password == null) throw new EntryRejected("C05_CREDENTIAL_REQUIRED");
+            try {
+                if (password.length == 0) {
+                    throw new EntryRejected("C05_CREDENTIAL_REQUIRED");
+                }
+                return operation.run(new ServerExpectation(version, dataDirectory), password, prepared, terminal);
+            } finally {
+                Arrays.fill(password, '\0');
+            }
+        } catch (EntryRejected | C05MigrationVerification.Rejected failure) {
+            // Both types carry trusted diagnostics. Copy only the message, including after resource cleanup.
+            throw new IllegalStateException(failure.getMessage(), null);
+        } catch (RuntimeException failure) {
+            // Messages from console implementations, drivers, Flyway and callbacks are not trusted.
+            throw MigrationSafetyValidator.rejected("C05_ENTRY_STOPPED");
+        }
+    }
+
+    private static EntryPreparation prepareEntry() {
+        if (System.getProperty("hikaricp.configurationFile") != null) {
+            throw new EntryRejected("C05_FORBIDDEN_SETTING");
+        }
+        requireSafeDriverLogging(System::getProperty, LoggerFactory::getILoggerFactory);
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verification = C05MigrationVerification.load(resources);
+        try {
+            Driver driver = DriverManager.getDriver(Target.TEST.url());
+            if (!"org.mariadb.jdbc.Driver".equals(driver.getClass().getName())) {
+                throw new EntryRejected("C05_DRIVER");
+            }
+            return new EntryPreparation(resources, verification, driver);
+        } catch (SQLException failure) {
+            throw new EntryRejected("C05_DRIVER");
+        }
+    }
+
+    static void requireSafeDriverLogging(Function<String, String> property, Supplier<ILoggerFactory> loggerFactory) {
+        // These settings can select another backend or load custom Logback configuration.
+        if (List.of("mariadb.logging.disable", "mariadb.logging.slf4j.enable", "mariadb.logging.fallback",
+                "slf4j.provider", "logback.configurationFile", "logback.ContextSelector",
+                "logback.statusListenerClass").stream().anyMatch(name -> property.apply(name) != null)) {
+            throw new EntryRejected("C05_LOGGING_CONFIGURATION");
+        }
+        // Inspect the active levels without modifying application logging.
+        if (!(loggerFactory.get() instanceof LoggerContext context) || !context.getTurboFilterList().isEmpty()) {
+            throw new EntryRejected("C05_LOGGING_CONFIGURATION");
+        }
+        var driverLogger = context.getLogger("org.mariadb.jdbc");
+        var poolLogger = context.getLogger("com.zaxxer.hikari");
+        boolean verbose = driverLogger.isDebugEnabled() || poolLogger.isDebugEnabled()
+                || context.getLoggerList().stream().anyMatch(logger ->
+                        (logger.getName().startsWith("org.mariadb.jdbc.")
+                                || logger.getName().startsWith("com.zaxxer.hikari.")) && logger.isDebugEnabled());
+        if (verbose) throw new EntryRejected("C05_LOGGING_CONFIGURATION");
+    }
+
+    private static EntryResult runC05(ServerExpectation expectation, char[] password, EntryPreparation preparation,
+            Terminal terminal) {
+        // The existing JDBC API consumes a String. Clearing the input array cannot erase that String.
+        var input = new MigrationInput(Target.TEST.user, new String(password), C05_ACCOUNT, expectation.version,
+                expectation.dataDirectory, C05_SQL_MODES, preparation.driver);
+        Arrays.fill(password, '\0');
+        MigrationSafetyValidator.checkInput(Target.TEST, Target.TEST.url(), input.username, input.password);
+        var request = new ConnectionRequest("test", Target.TEST.schema, input);
+        EntryResult[] result = new EntryResult[1];
+        DatabaseConnectionFactory.withMigrationSource(request, source -> {
+            try {
+                var flyway = createFlyway(Target.TEST, source, preparation.resources, true);
+                var verification = preparation.verification;
+                var run = verification.new Run(new C05MigrationVerification.Backend() {
+                    @Override public void requireEmpty() { verification.requireEmpty(source); }
+                    @Override public int migrate() {
+                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                        var migration = flyway.migrate();
+                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                        if (!migration.success) throw new EntryRejected("C05_MIGRATION_FAILED");
+                        return migration.migrationsExecuted;
+                    }
+                    @Override public C05MigrationVerification.Snapshot snapshot() {
+                        var snapshot = verification.read(source);
+                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                        return snapshot;
+                    }
+                    @Override public void validate() {
+                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                        flyway.validate();
+                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                    }
+                });
+                int first = run.t06();
+                DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                String approval = terminal.line(
+                        "T06 checks passed. Enter APPROVE C05 T07 to run T07, or press Enter to finish: ");
+                Integer second = T07_CONFIRMATION.equals(approval) ? run.t07(true) : null;
+                result[0] = new EntryResult(first, second);
+            } catch (RuntimeException failure) {
+                DatabaseConnectionFactory.stopC05Migration(source);
+                throw failure;
+            }
+        });
+        return result[0];
     }
 
     // An independent fixed refusal; even valid input cannot invoke the supplied backend.
@@ -28,7 +213,7 @@ public final class FoundationMigrationTool {
         throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
     }
 
-    // Internal path for injected fixtures. The entry point never calls this method.
+    // Internal path for injected fixtures. Both paths reuse the fixed source and Flyway configuration.
     static void executeVerified(String mode, String target, MigrationInput input) {
         executeVerified(mode, target, input, VerifiedMigrationResourceProvider::fromApplicationArtifact,
                 FoundationMigrationTool::runFlyway);
@@ -93,6 +278,15 @@ public final class FoundationMigrationTool {
 
     private static void runFlyway(MigrationSafetyValidator.Mode operation, Target target, DataSource source,
             VerifiedMigrationResourceProvider resources) {
+        var flyway = createFlyway(target, source, resources, false);
+        switch (operation) {
+            case MIGRATE -> flyway.migrate();
+            case VALIDATE -> flyway.validate();
+        }
+    }
+
+    private static Flyway createFlyway(Target target, DataSource source,
+            VerifiedMigrationResourceProvider resources, boolean c05) {
         var configuration = Flyway.configure(FoundationMigrationTool.class.getClassLoader());
         applyFixedSettings(configuration, target);
         configuration.resourceProvider(resources);
@@ -100,10 +294,18 @@ public final class FoundationMigrationTool {
         configuration.javaMigrations();
         configuration.callbacks(new Callback[0]);
         configuration.dataSource(source);
-        var flyway = configuration.load();
-        switch (operation) {
-            case MIGRATE -> flyway.migrate();
-            case VALIDATE -> flyway.validate();
+        if (c05) applyC05Logging(configuration);
+        return configuration.load();
+    }
+
+    static void applyC05Logging(FluentConfiguration configuration) {
+        configuration.loggers(C05LogCreator.class.getName());
+    }
+
+    /** Explicit Flyway log provider for the standalone C05 command. */
+    public static final class C05LogCreator implements LogCreator {
+        @Override public Log createLogger(Class<?> type) {
+            return MultiLogCreator.empty().createLogger(type);
         }
     }
 

@@ -1,0 +1,2277 @@
+{
+  "format": "C05-expected-schema-v1",
+  "status": "approved design extract; not actual DB metadata or execution permission",
+  "source": {
+    "file": "08_詳細設計管理・仕様一覧_Ver0.10.xlsx",
+    "sha256": "A7225EDEF424E9424BAB41373D3EB911AF9B0D7C48939AEA533ABC41D641A7D6",
+    "columns": "物理DDL136列!A5:F140",
+    "definitions": "DDL制約・索引!A5:D130",
+    "migrations": "DDLハッシュ!A5:E9",
+    "tests": "IMP01試験!A10:F11",
+    "decisions": "承認詳細・実装!A22:E23"
+  },
+  "counts": {
+    "business_tables": 14,
+    "physical_columns": 136,
+    "generated_columns": 2,
+    "definitions": 126,
+    "PK": 14,
+    "CHECK": 55,
+    "INDEX": 26,
+    "UNIQUE": 7,
+    "FK": 24
+  },
+  "migrations": [
+    {
+      "source_row": 5,
+      "file": "V001__create_master_tables.sql",
+      "tables": 3,
+      "columns": 32,
+      "sha256": "88273D90BCBC6333423422FE030050B2FE67B16CC609D9BD022F296137327981"
+    },
+    {
+      "source_row": 6,
+      "file": "V002__create_schedule_tables.sql",
+      "tables": 3,
+      "columns": 26,
+      "sha256": "96F81C53B8595C5B2109758EC45A0107D2A7D6726BED13D00BF518F0D06B5374"
+    },
+    {
+      "source_row": 7,
+      "file": "V003__create_attendance_tables.sql",
+      "tables": 2,
+      "columns": 31,
+      "sha256": "0BD75B14171711A779DFC9B84CB96E406BA3855292882C0B5F00C9293A041F10"
+    },
+    {
+      "source_row": 8,
+      "file": "V004__create_qr_tables.sql",
+      "tables": 3,
+      "columns": 20,
+      "sha256": "79BE0A56E546561992A8E5234E1F403C23D095FAE4FD25B246F5BDAC1BD3C01C"
+    },
+    {
+      "source_row": 9,
+      "file": "V005__create_operation_tables.sql",
+      "tables": 3,
+      "columns": 27,
+      "sha256": "89DE2FB093180282371CAC91C14ED68BC5D799150D447F0AC977439E92D3DC6B"
+    }
+  ],
+  "tables": [
+    {
+      "table": "users",
+      "migration": "V001__create_master_tables.sql",
+      "columns": 9
+    },
+    {
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "columns": 13
+    },
+    {
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "columns": 10
+    },
+    {
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "columns": 9
+    },
+    {
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "columns": 9
+    },
+    {
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "columns": 8
+    },
+    {
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "columns": 23
+    },
+    {
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "columns": 8
+    },
+    {
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "columns": 8
+    },
+    {
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "columns": 10
+    },
+    {
+      "table": "qr_scan_state",
+      "migration": "V004__create_qr_tables.sql",
+      "columns": 2
+    },
+    {
+      "table": "operation_logs",
+      "migration": "V005__create_operation_tables.sql",
+      "columns": 11
+    },
+    {
+      "table": "settings",
+      "migration": "V005__create_operation_tables.sql",
+      "columns": 5
+    },
+    {
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "columns": 11
+    }
+  ],
+  "columns": [
+    {
+      "source_row": 5,
+      "table": "users",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 6,
+      "table": "users",
+      "ordinal": 2,
+      "column": "name",
+      "sql_declaration": "VARCHAR(100) NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 7,
+      "table": "users",
+      "ordinal": 3,
+      "column": "name_kana",
+      "sql_declaration": "VARCHAR(100) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 8,
+      "table": "users",
+      "ordinal": 4,
+      "column": "enrollment_start_date",
+      "sql_declaration": "DATE NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 9,
+      "table": "users",
+      "ordinal": 5,
+      "column": "enrollment_end_date",
+      "sql_declaration": "DATE NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 10,
+      "table": "users",
+      "ordinal": 6,
+      "column": "status",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 11,
+      "table": "users",
+      "ordinal": 7,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 12,
+      "table": "users",
+      "ordinal": 8,
+      "column": "created_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 13,
+      "table": "users",
+      "ordinal": 9,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 14,
+      "table": "staff",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 15,
+      "table": "staff",
+      "ordinal": 2,
+      "column": "login_id",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 16,
+      "table": "staff",
+      "ordinal": 3,
+      "column": "name",
+      "sql_declaration": "VARCHAR(100) NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 17,
+      "table": "staff",
+      "ordinal": 4,
+      "column": "password_hash",
+      "sql_declaration": "VARCHAR(512) NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 18,
+      "table": "staff",
+      "ordinal": 5,
+      "column": "role",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 19,
+      "table": "staff",
+      "ordinal": 6,
+      "column": "is_active",
+      "sql_declaration": "TINYINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 20,
+      "table": "staff",
+      "ordinal": 7,
+      "column": "must_change_password",
+      "sql_declaration": "TINYINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 21,
+      "table": "staff",
+      "ordinal": 8,
+      "column": "failed_login_count",
+      "sql_declaration": "INT NOT NULL DEFAULT 0",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 22,
+      "table": "staff",
+      "ordinal": 9,
+      "column": "locked_until_epoch_ms",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 23,
+      "table": "staff",
+      "ordinal": 10,
+      "column": "auth_version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 24,
+      "table": "staff",
+      "ordinal": 11,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 25,
+      "table": "staff",
+      "ordinal": 12,
+      "column": "created_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 26,
+      "table": "staff",
+      "ordinal": 13,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 27,
+      "table": "terminals",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 28,
+      "table": "terminals",
+      "ordinal": 2,
+      "column": "terminal_name",
+      "sql_declaration": "VARCHAR(100) NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 29,
+      "table": "terminals",
+      "ordinal": 3,
+      "column": "token_hash",
+      "sql_declaration": "CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 30,
+      "table": "terminals",
+      "ordinal": 4,
+      "column": "is_active",
+      "sql_declaration": "TINYINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 31,
+      "table": "terminals",
+      "ordinal": 5,
+      "column": "issued_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 32,
+      "table": "terminals",
+      "ordinal": 6,
+      "column": "expires_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 33,
+      "table": "terminals",
+      "ordinal": 7,
+      "column": "registered_by_staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 34,
+      "table": "terminals",
+      "ordinal": 8,
+      "column": "revoked_at_epoch_ms",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 35,
+      "table": "terminals",
+      "ordinal": 9,
+      "column": "revoked_by_staff_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 36,
+      "table": "terminals",
+      "ordinal": 10,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V001__create_master_tables.sql"
+    },
+    {
+      "source_row": 37,
+      "table": "user_schedules",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 38,
+      "table": "user_schedules",
+      "ordinal": 2,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 39,
+      "table": "user_schedules",
+      "ordinal": 3,
+      "column": "effective_from_date",
+      "sql_declaration": "DATE NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 40,
+      "table": "user_schedules",
+      "ordinal": 4,
+      "column": "start_time",
+      "sql_declaration": "TIME(0) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 41,
+      "table": "user_schedules",
+      "ordinal": 5,
+      "column": "end_time",
+      "sql_declaration": "TIME(0) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 42,
+      "table": "user_schedules",
+      "ordinal": 6,
+      "column": "updated_by_staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 43,
+      "table": "user_schedules",
+      "ordinal": 7,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 44,
+      "table": "user_schedules",
+      "ordinal": 8,
+      "column": "created_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 45,
+      "table": "user_schedules",
+      "ordinal": 9,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 46,
+      "table": "daily_schedules",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 47,
+      "table": "daily_schedules",
+      "ordinal": 2,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 48,
+      "table": "daily_schedules",
+      "ordinal": 3,
+      "column": "schedule_date",
+      "sql_declaration": "DATE NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 49,
+      "table": "daily_schedules",
+      "ordinal": 4,
+      "column": "start_time",
+      "sql_declaration": "TIME(0) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 50,
+      "table": "daily_schedules",
+      "ordinal": 5,
+      "column": "end_time",
+      "sql_declaration": "TIME(0) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 51,
+      "table": "daily_schedules",
+      "ordinal": 6,
+      "column": "updated_by_staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 52,
+      "table": "daily_schedules",
+      "ordinal": 7,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 53,
+      "table": "daily_schedules",
+      "ordinal": 8,
+      "column": "created_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 54,
+      "table": "daily_schedules",
+      "ordinal": 9,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 55,
+      "table": "user_status_history",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 56,
+      "table": "user_status_history",
+      "ordinal": 2,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 57,
+      "table": "user_status_history",
+      "ordinal": 3,
+      "column": "effective_from_date",
+      "sql_declaration": "DATE NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 58,
+      "table": "user_status_history",
+      "ordinal": 4,
+      "column": "status",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 59,
+      "table": "user_status_history",
+      "ordinal": 5,
+      "column": "enrollment_start_date",
+      "sql_declaration": "DATE NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 60,
+      "table": "user_status_history",
+      "ordinal": 6,
+      "column": "enrollment_end_date",
+      "sql_declaration": "DATE NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 61,
+      "table": "user_status_history",
+      "ordinal": 7,
+      "column": "recorded_by_staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 62,
+      "table": "user_status_history",
+      "ordinal": 8,
+      "column": "recorded_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V002__create_schedule_tables.sql"
+    },
+    {
+      "source_row": 63,
+      "table": "attendance",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 64,
+      "table": "attendance",
+      "ordinal": 2,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 65,
+      "table": "attendance",
+      "ordinal": 3,
+      "column": "attendance_date",
+      "sql_declaration": "DATE NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 66,
+      "table": "attendance",
+      "ordinal": 4,
+      "column": "attendance_type",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 67,
+      "table": "attendance",
+      "ordinal": 5,
+      "column": "scheduled_start_time",
+      "sql_declaration": "TIME(0) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 68,
+      "table": "attendance",
+      "ordinal": 6,
+      "column": "scheduled_end_time",
+      "sql_declaration": "TIME(0) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 69,
+      "table": "attendance",
+      "ordinal": 7,
+      "column": "schedule_source",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 70,
+      "table": "attendance",
+      "ordinal": 8,
+      "column": "actual_start_at_epoch_s",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 71,
+      "table": "attendance",
+      "ordinal": 9,
+      "column": "actual_end_at_epoch_s",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 72,
+      "table": "attendance",
+      "ordinal": 10,
+      "column": "contact_status",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 73,
+      "table": "attendance",
+      "ordinal": 11,
+      "column": "start_method",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 74,
+      "table": "attendance",
+      "ordinal": 12,
+      "column": "end_method",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 75,
+      "table": "attendance",
+      "ordinal": 13,
+      "column": "note",
+      "sql_declaration": "VARCHAR(500) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 76,
+      "table": "attendance",
+      "ordinal": 14,
+      "column": "created_by_staff_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 77,
+      "table": "attendance",
+      "ordinal": 15,
+      "column": "updated_by_staff_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 78,
+      "table": "attendance",
+      "ordinal": 16,
+      "column": "terminal_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 79,
+      "table": "attendance",
+      "ordinal": 17,
+      "column": "is_deleted",
+      "sql_declaration": "TINYINT NOT NULL DEFAULT 0",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 80,
+      "table": "attendance",
+      "ordinal": 18,
+      "column": "deleted_at_epoch_ms",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 81,
+      "table": "attendance",
+      "ordinal": 19,
+      "column": "deleted_by_staff_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 82,
+      "table": "attendance",
+      "ordinal": 20,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 83,
+      "table": "attendance",
+      "ordinal": 21,
+      "column": "created_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 84,
+      "table": "attendance",
+      "ordinal": 22,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 85,
+      "table": "attendance",
+      "ordinal": 23,
+      "column": "active_slot",
+      "sql_declaration": "TINYINT GENERATED ALWAYS AS (CASE WHEN is_deleted = 0 THEN 1 ELSE NULL END) PERSISTENT",
+      "kind": "生成列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 86,
+      "table": "attendance_history",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 87,
+      "table": "attendance_history",
+      "ordinal": 2,
+      "column": "attendance_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 88,
+      "table": "attendance_history",
+      "ordinal": 3,
+      "column": "operation_type",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 89,
+      "table": "attendance_history",
+      "ordinal": 4,
+      "column": "before_data",
+      "sql_declaration": "LONGTEXT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 90,
+      "table": "attendance_history",
+      "ordinal": 5,
+      "column": "after_data",
+      "sql_declaration": "LONGTEXT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 91,
+      "table": "attendance_history",
+      "ordinal": 6,
+      "column": "staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 92,
+      "table": "attendance_history",
+      "ordinal": 7,
+      "column": "reason",
+      "sql_declaration": "VARCHAR(500) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 93,
+      "table": "attendance_history",
+      "ordinal": 8,
+      "column": "operated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V003__create_attendance_tables.sql"
+    },
+    {
+      "source_row": 94,
+      "table": "qr_credentials",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 95,
+      "table": "qr_credentials",
+      "ordinal": 2,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 96,
+      "table": "qr_credentials",
+      "ordinal": 3,
+      "column": "token_hash",
+      "sql_declaration": "CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 97,
+      "table": "qr_credentials",
+      "ordinal": 4,
+      "column": "issued_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 98,
+      "table": "qr_credentials",
+      "ordinal": 5,
+      "column": "issued_by_staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 99,
+      "table": "qr_credentials",
+      "ordinal": 6,
+      "column": "revoked_at_epoch_ms",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 100,
+      "table": "qr_credentials",
+      "ordinal": 7,
+      "column": "revoked_by_staff_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 101,
+      "table": "qr_credentials",
+      "ordinal": 8,
+      "column": "active_slot",
+      "sql_declaration": "TINYINT GENERATED ALWAYS AS (CASE WHEN revoked_at_epoch_ms IS NULL THEN 1 ELSE NULL END) PERSISTENT",
+      "kind": "生成列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 102,
+      "table": "qr_requests",
+      "ordinal": 1,
+      "column": "request_id",
+      "sql_declaration": "VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 103,
+      "table": "qr_requests",
+      "ordinal": 2,
+      "column": "terminal_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 104,
+      "table": "qr_requests",
+      "ordinal": 3,
+      "column": "request_fingerprint",
+      "sql_declaration": "CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 105,
+      "table": "qr_requests",
+      "ordinal": 4,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 106,
+      "table": "qr_requests",
+      "ordinal": 5,
+      "column": "attendance_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 107,
+      "table": "qr_requests",
+      "ordinal": 6,
+      "column": "result_code",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 108,
+      "table": "qr_requests",
+      "ordinal": 7,
+      "column": "result_type",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 109,
+      "table": "qr_requests",
+      "ordinal": 8,
+      "column": "actual_at_epoch_s",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 110,
+      "table": "qr_requests",
+      "ordinal": 9,
+      "column": "processed_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 111,
+      "table": "qr_requests",
+      "ordinal": 10,
+      "column": "result_snapshot",
+      "sql_declaration": "LONGTEXT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 112,
+      "table": "qr_scan_state",
+      "ordinal": 1,
+      "column": "user_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 113,
+      "table": "qr_scan_state",
+      "ordinal": 2,
+      "column": "last_success_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V004__create_qr_tables.sql"
+    },
+    {
+      "source_row": 114,
+      "table": "operation_logs",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 115,
+      "table": "operation_logs",
+      "ordinal": 2,
+      "column": "operated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 116,
+      "table": "operation_logs",
+      "ordinal": 3,
+      "column": "actor_type",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 117,
+      "table": "operation_logs",
+      "ordinal": 4,
+      "column": "actor_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 118,
+      "table": "operation_logs",
+      "ordinal": 5,
+      "column": "operation_type",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 119,
+      "table": "operation_logs",
+      "ordinal": 6,
+      "column": "target_type",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 120,
+      "table": "operation_logs",
+      "ordinal": 7,
+      "column": "target_id",
+      "sql_declaration": "VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 121,
+      "table": "operation_logs",
+      "ordinal": 8,
+      "column": "result",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 122,
+      "table": "operation_logs",
+      "ordinal": 9,
+      "column": "reason_code",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 123,
+      "table": "operation_logs",
+      "ordinal": 10,
+      "column": "source_address",
+      "sql_declaration": "VARCHAR(45) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 124,
+      "table": "operation_logs",
+      "ordinal": 11,
+      "column": "details",
+      "sql_declaration": "VARCHAR(1000) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 125,
+      "table": "settings",
+      "ordinal": 1,
+      "column": "key",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 126,
+      "table": "settings",
+      "ordinal": 2,
+      "column": "value",
+      "sql_declaration": "TEXT NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 127,
+      "table": "settings",
+      "ordinal": 3,
+      "column": "updated_by_staff_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 128,
+      "table": "settings",
+      "ordinal": 4,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL DEFAULT 1",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 129,
+      "table": "settings",
+      "ordinal": 5,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 130,
+      "table": "backup_history",
+      "ordinal": 1,
+      "column": "id",
+      "sql_declaration": "BIGINT NOT NULL AUTO_INCREMENT",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 131,
+      "table": "backup_history",
+      "ordinal": 2,
+      "column": "execution_type",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 132,
+      "table": "backup_history",
+      "ordinal": 3,
+      "column": "executed_by_staff_id",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 133,
+      "table": "backup_history",
+      "ordinal": 4,
+      "column": "started_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 134,
+      "table": "backup_history",
+      "ordinal": 5,
+      "column": "finished_at_epoch_ms",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 135,
+      "table": "backup_history",
+      "ordinal": 6,
+      "column": "file_name",
+      "sql_declaration": "VARCHAR(255) NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 136,
+      "table": "backup_history",
+      "ordinal": 7,
+      "column": "file_size",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 137,
+      "table": "backup_history",
+      "ordinal": 8,
+      "column": "file_hash",
+      "sql_declaration": "CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 138,
+      "table": "backup_history",
+      "ordinal": 9,
+      "column": "result",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 139,
+      "table": "backup_history",
+      "ordinal": 10,
+      "column": "integrity_result",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 140,
+      "table": "backup_history",
+      "ordinal": 11,
+      "column": "error_code",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V005__create_operation_tables.sql"
+    }
+  ],
+  "definitions": [
+    {
+      "source_row": 5,
+      "table": "users",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 6,
+      "table": "users",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_users_status` CHECK (status IN ('ACTIVE', 'SUSPENDED', 'GRADUATED', 'ENDED'))"
+    },
+    {
+      "source_row": 7,
+      "table": "users",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_users_period` CHECK (enrollment_end_date IS NULL OR enrollment_end_date >= enrollment_start_date)"
+    },
+    {
+      "source_row": 8,
+      "table": "users",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_users_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 9,
+      "table": "users",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_users_status` (`status`)"
+    },
+    {
+      "source_row": 10,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 11,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_login_id` CHECK (login_id REGEXP '^[a-z0-9._-]{1,64}$' AND CHAR_LENGTH(login_id) = CHAR_LENGTH(TRIM(login_id)))"
+    },
+    {
+      "source_row": 12,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_role` CHECK (role IN ('ADMIN', 'STAFF'))"
+    },
+    {
+      "source_row": 13,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_is_active` CHECK (is_active IN (0, 1))"
+    },
+    {
+      "source_row": 14,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_must_change_password` CHECK (must_change_password IN (0, 1))"
+    },
+    {
+      "source_row": 15,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_failed_login_count` CHECK (failed_login_count >= 0)"
+    },
+    {
+      "source_row": 16,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_auth_version` CHECK (auth_version >= 1)"
+    },
+    {
+      "source_row": 17,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_staff_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 18,
+      "table": "staff",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_staff_login_id` UNIQUE (`login_id`)"
+    },
+    {
+      "source_row": 19,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 20,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_terminals_token_hash` CHECK (token_hash REGEXP '^[0-9a-f]{64}$')"
+    },
+    {
+      "source_row": 21,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_terminals_is_active` CHECK (is_active IN (0, 1))"
+    },
+    {
+      "source_row": 22,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_terminals_revoked_order` CHECK (revoked_at_epoch_ms IS NULL OR revoked_at_epoch_ms >= issued_at_epoch_ms)"
+    },
+    {
+      "source_row": 23,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_terminals_expiry` CHECK (expires_at_epoch_ms > issued_at_epoch_ms)"
+    },
+    {
+      "source_row": 24,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_terminals_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 25,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_terminals_token_hash` UNIQUE (`token_hash`)"
+    },
+    {
+      "source_row": 26,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_terminals_registered_by_staff_id` (`registered_by_staff_id`)"
+    },
+    {
+      "source_row": 27,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_terminals_registered_by_staff_id` FOREIGN KEY (`registered_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 28,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_terminals_revoked_by_staff_id` (`revoked_by_staff_id`)"
+    },
+    {
+      "source_row": 29,
+      "table": "terminals",
+      "migration": "V001__create_master_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_terminals_revoked_by_staff_id` FOREIGN KEY (`revoked_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 30,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 31,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_user_schedules_start_time` CHECK (start_time IS NULL OR (start_time BETWEEN '00:00:00' AND '23:59:00' AND SECOND(start_time) = 0))"
+    },
+    {
+      "source_row": 32,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_user_schedules_end_time` CHECK (end_time IS NULL OR (end_time BETWEEN '00:00:00' AND '23:59:00' AND SECOND(end_time) = 0))"
+    },
+    {
+      "source_row": 33,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_user_schedules_time_order` CHECK (start_time IS NULL OR end_time IS NULL OR start_time <= end_time)"
+    },
+    {
+      "source_row": 34,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_user_schedules_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 35,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_user_schedules_user_date` UNIQUE (`user_id`, `effective_from_date`)"
+    },
+    {
+      "source_row": 36,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_user_schedules_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 37,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_user_schedules_updated_by_staff_id` (`updated_by_staff_id`)"
+    },
+    {
+      "source_row": 38,
+      "table": "user_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_user_schedules_updated_by_staff_id` FOREIGN KEY (`updated_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 39,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 40,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_daily_schedules_start_time` CHECK (start_time IS NULL OR (start_time BETWEEN '00:00:00' AND '23:59:00' AND SECOND(start_time) = 0))"
+    },
+    {
+      "source_row": 41,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_daily_schedules_end_time` CHECK (end_time IS NULL OR (end_time BETWEEN '00:00:00' AND '23:59:00' AND SECOND(end_time) = 0))"
+    },
+    {
+      "source_row": 42,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_daily_schedules_time_order` CHECK (start_time IS NULL OR end_time IS NULL OR start_time <= end_time)"
+    },
+    {
+      "source_row": 43,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_daily_schedules_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 44,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_daily_schedules_user_date` UNIQUE (`user_id`, `schedule_date`)"
+    },
+    {
+      "source_row": 45,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_daily_schedules_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 46,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_daily_schedules_updated_by_staff_id` (`updated_by_staff_id`)"
+    },
+    {
+      "source_row": 47,
+      "table": "daily_schedules",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_daily_schedules_updated_by_staff_id` FOREIGN KEY (`updated_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 48,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 49,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_user_status_history_status` CHECK (status IN ('ACTIVE', 'SUSPENDED', 'GRADUATED', 'ENDED'))"
+    },
+    {
+      "source_row": 50,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_user_status_history_period` CHECK (enrollment_end_date IS NULL OR enrollment_end_date >= enrollment_start_date)"
+    },
+    {
+      "source_row": 51,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_user_status_history_user_effective` (`user_id`, `effective_from_date`, `recorded_at_epoch_ms`, `id`)"
+    },
+    {
+      "source_row": 52,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_user_status_history_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 53,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_user_status_history_recorded_by_staff_id` (`recorded_by_staff_id`)"
+    },
+    {
+      "source_row": 54,
+      "table": "user_status_history",
+      "migration": "V002__create_schedule_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_user_status_history_recorded_by_staff_id` FOREIGN KEY (`recorded_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 55,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 56,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_attendance_type` CHECK (attendance_type IN ('ONSITE', 'REMOTE', 'ABSENT'))"
+    },
+    {
+      "source_row": 57,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_schedule_source` CHECK (schedule_source IN ('BASE', 'DAILY', 'CORRECTION', 'UNSET'))"
+    },
+    {
+      "source_row": 58,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_scheduled_start_time` CHECK (scheduled_start_time IS NULL OR (scheduled_start_time BETWEEN '00:00:00' AND '23:59:00' AND SECOND(scheduled_start_time) = 0))"
+    },
+    {
+      "source_row": 59,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_scheduled_end_time` CHECK (scheduled_end_time IS NULL OR (scheduled_end_time BETWEEN '00:00:00' AND '23:59:00' AND SECOND(scheduled_end_time) = 0))"
+    },
+    {
+      "source_row": 60,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_time_order` CHECK (scheduled_start_time IS NULL OR scheduled_end_time IS NULL OR scheduled_start_time <= scheduled_end_time)"
+    },
+    {
+      "source_row": 61,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_schedule_unset` CHECK (schedule_source <> 'UNSET' OR (scheduled_start_time IS NULL AND scheduled_end_time IS NULL))"
+    },
+    {
+      "source_row": 62,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_actual_shape` CHECK ((attendance_type = 'ABSENT' AND actual_start_at_epoch_s IS NULL AND actual_end_at_epoch_s IS NULL AND start_method IS NULL AND end_method IS NULL) OR (attendance_type IN ('ONSITE', 'REMOTE') AND actual_start_at_epoch_s IS NOT NULL AND start_method IS NOT NULL AND ((actual_end_at_epoch_s IS NULL AND end_method IS NULL) OR (actual_end_at_epoch_s IS NOT NULL AND end_method IS NOT NULL))))"
+    },
+    {
+      "source_row": 63,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_start_method` CHECK (start_method IS NULL OR start_method IN ('QR', 'MANUAL'))"
+    },
+    {
+      "source_row": 64,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_end_method` CHECK (end_method IS NULL OR end_method IN ('QR', 'MANUAL'))"
+    },
+    {
+      "source_row": 65,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_remote_method` CHECK (attendance_type <> 'REMOTE' OR (start_method IS NOT NULL AND start_method = 'MANUAL' AND (end_method IS NULL OR end_method = 'MANUAL')))"
+    },
+    {
+      "source_row": 66,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_actual_order` CHECK (actual_end_at_epoch_s IS NULL OR (actual_start_at_epoch_s IS NOT NULL AND actual_end_at_epoch_s >= actual_start_at_epoch_s))"
+    },
+    {
+      "source_row": 67,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_is_deleted` CHECK (is_deleted IN (0, 1))"
+    },
+    {
+      "source_row": 68,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_delete_fields` CHECK ((is_deleted = 0 AND deleted_at_epoch_ms IS NULL AND deleted_by_staff_id IS NULL) OR (is_deleted = 1 AND deleted_at_epoch_ms IS NOT NULL AND deleted_by_staff_id IS NOT NULL))"
+    },
+    {
+      "source_row": 69,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 70,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_attendance_active` UNIQUE (`user_id`, `attendance_date`, `active_slot`)"
+    },
+    {
+      "source_row": 71,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_date_active_user` (`attendance_date`, `is_deleted`, `user_id`)"
+    },
+    {
+      "source_row": 72,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_user_id` (`user_id`)"
+    },
+    {
+      "source_row": 73,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 74,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_created_by_staff_id` (`created_by_staff_id`)"
+    },
+    {
+      "source_row": 75,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_created_by_staff_id` FOREIGN KEY (`created_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 76,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_updated_by_staff_id` (`updated_by_staff_id`)"
+    },
+    {
+      "source_row": 77,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_updated_by_staff_id` FOREIGN KEY (`updated_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 78,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_terminal_id` (`terminal_id`)"
+    },
+    {
+      "source_row": 79,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_terminal_id` FOREIGN KEY (`terminal_id`) REFERENCES `terminals` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 80,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_deleted_by_staff_id` (`deleted_by_staff_id`)"
+    },
+    {
+      "source_row": 81,
+      "table": "attendance",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_deleted_by_staff_id` FOREIGN KEY (`deleted_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 82,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 83,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_history_operation_type` CHECK (operation_type IN ('CREATE', 'CORRECT', 'DELETE', 'RESTORE'))"
+    },
+    {
+      "source_row": 84,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_history_before_json` CHECK (before_data IS NULL OR JSON_VALID(before_data) = 1)"
+    },
+    {
+      "source_row": 85,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_history_after_json` CHECK (JSON_VALID(after_data) = 1)"
+    },
+    {
+      "source_row": 86,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_attendance_history_before_presence` CHECK ((operation_type = 'CREATE' AND before_data IS NULL) OR (operation_type <> 'CREATE' AND before_data IS NOT NULL))"
+    },
+    {
+      "source_row": 87,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_history_attendance_time` (`attendance_id`, `operated_at_epoch_ms`, `id`)"
+    },
+    {
+      "source_row": 88,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_history_attendance_id` FOREIGN KEY (`attendance_id`) REFERENCES `attendance` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 89,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_attendance_history_staff_id` (`staff_id`)"
+    },
+    {
+      "source_row": 90,
+      "table": "attendance_history",
+      "migration": "V003__create_attendance_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_attendance_history_staff_id` FOREIGN KEY (`staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 91,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 92,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_credentials_token_hash` CHECK (token_hash REGEXP '^[0-9a-f]{64}$')"
+    },
+    {
+      "source_row": 93,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_credentials_revoked_order` CHECK (revoked_at_epoch_ms IS NULL OR revoked_at_epoch_ms >= issued_at_epoch_ms)"
+    },
+    {
+      "source_row": 94,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_qr_credentials_token_hash` UNIQUE (`token_hash`)"
+    },
+    {
+      "source_row": 95,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "UNIQUE",
+      "sql_definition": "CONSTRAINT `uq_qr_credentials_active` UNIQUE (`user_id`, `active_slot`)"
+    },
+    {
+      "source_row": 96,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_credentials_user_id` (`user_id`)"
+    },
+    {
+      "source_row": 97,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_credentials_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 98,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_credentials_issued_by_staff_id` (`issued_by_staff_id`)"
+    },
+    {
+      "source_row": 99,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_credentials_issued_by_staff_id` FOREIGN KEY (`issued_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 100,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_credentials_revoked_by_staff_id` (`revoked_by_staff_id`)"
+    },
+    {
+      "source_row": 101,
+      "table": "qr_credentials",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_credentials_revoked_by_staff_id` FOREIGN KEY (`revoked_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 102,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`request_id`)"
+    },
+    {
+      "source_row": 103,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_requests_request_fingerprint` CHECK (request_fingerprint REGEXP '^[0-9a-f]{64}$')"
+    },
+    {
+      "source_row": 104,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_requests_snapshot_json` CHECK (result_snapshot IS NULL OR JSON_VALID(result_snapshot) = 1)"
+    },
+    {
+      "source_row": 105,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_requests_result_type` CHECK (result_type IS NULL OR result_type IN ('CHECK_IN', 'CHECK_OUT'))"
+    },
+    {
+      "source_row": 106,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_requests_result_shape` CHECK ((result_type IS NULL AND actual_at_epoch_s IS NULL) OR (result_type IS NOT NULL AND user_id IS NOT NULL AND attendance_id IS NOT NULL AND actual_at_epoch_s IS NOT NULL AND result_snapshot IS NOT NULL))"
+    },
+    {
+      "source_row": 107,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_requests_processed` (`processed_at_epoch_ms`)"
+    },
+    {
+      "source_row": 108,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_requests_terminal_id` (`terminal_id`)"
+    },
+    {
+      "source_row": 109,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_requests_terminal_id` FOREIGN KEY (`terminal_id`) REFERENCES `terminals` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 110,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_requests_user_id` (`user_id`)"
+    },
+    {
+      "source_row": 111,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_requests_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 112,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_qr_requests_attendance_id` (`attendance_id`)"
+    },
+    {
+      "source_row": 113,
+      "table": "qr_requests",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_requests_attendance_id` FOREIGN KEY (`attendance_id`) REFERENCES `attendance` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 114,
+      "table": "qr_scan_state",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`user_id`)"
+    },
+    {
+      "source_row": 115,
+      "table": "qr_scan_state",
+      "migration": "V004__create_qr_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_scan_state_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 116,
+      "table": "operation_logs",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 117,
+      "table": "operation_logs",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_operation_logs_result` CHECK (result IN ('SUCCESS', 'FAILURE'))"
+    },
+    {
+      "source_row": 118,
+      "table": "operation_logs",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_operation_logs_time` (`operated_at_epoch_ms`, `id`)"
+    },
+    {
+      "source_row": 119,
+      "table": "settings",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`key`)"
+    },
+    {
+      "source_row": 120,
+      "table": "settings",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_settings_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 121,
+      "table": "settings",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_settings_updated_by_staff_id` (`updated_by_staff_id`)"
+    },
+    {
+      "source_row": 122,
+      "table": "settings",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_settings_updated_by_staff_id` FOREIGN KEY (`updated_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 123,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`id`)"
+    },
+    {
+      "source_row": 124,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_backup_history_execution_type` CHECK (execution_type IN ('AUTO', 'MANUAL'))"
+    },
+    {
+      "source_row": 125,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_backup_history_result` CHECK (result IN ('RUNNING', 'SUCCESS', 'FAILURE'))"
+    },
+    {
+      "source_row": 126,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_backup_history_file_size` CHECK (file_size IS NULL OR file_size >= 0)"
+    },
+    {
+      "source_row": 127,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_backup_history_file_hash` CHECK (file_hash IS NULL OR file_hash REGEXP '^[0-9a-f]{64}$')"
+    },
+    {
+      "source_row": 128,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_backup_history_started` (`started_at_epoch_ms`, `id`)"
+    },
+    {
+      "source_row": 129,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "INDEX",
+      "sql_definition": "KEY `idx_backup_history_executed_by_staff_id` (`executed_by_staff_id`)"
+    },
+    {
+      "source_row": 130,
+      "table": "backup_history",
+      "migration": "V005__create_operation_tables.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_backup_history_executed_by_staff_id` FOREIGN KEY (`executed_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    }
+  ],
+  "tests": [
+    {
+      "id": "IMP01-T06",
+      "stage": "C",
+      "precondition": "空の独立スキーマ、管理者が権限・対象・SQLハッシュを確認して移行専用経路でV001〜005適用",
+      "expected": "基本14表136物理列＋Flyway管理表。履歴5件成功、InnoDB・utf8mb4・全列/型/NULL/default/制約/索引を情報スキーマと比較。TBL-15なし、業務初期データ0。実DB版・接続・モード記録",
+      "status": "未実施",
+      "reservation": "実DB操作は別承認。R04コード・R05コンパイル、実行0。"
+    },
+    {
+      "id": "IMP01-T07",
+      "stage": "C",
+      "precondition": "同一ファイルで明示再移行、validate（個別承認）",
+      "expected": "追加適用0、5件の版・checksum・構造不変、validate成功。失敗時停止、repair/cleanなし",
+      "status": "未実施",
+      "reservation": "実DB操作は別承認。R04コード・R05コンパイル、実行0。"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "C-D12",
+      "topic": "移行方式",
+      "policy": "Flyway Java API専用クラス、通常起動経路から分離",
+      "approval": "承認済",
+      "evidence": "C-PREP・C-A-R06／2026-12-07"
+    },
+    {
+      "id": "C-D13",
+      "topic": "移行機能",
+      "policy": "migrate/validateのみ、固定SQL・対象・失敗停止、repair/clean/自動移行禁止",
+      "approval": "承認済",
+      "evidence": "C-PREP・C-A-R06／2026-12-07"
+    }
+  ]
+}
