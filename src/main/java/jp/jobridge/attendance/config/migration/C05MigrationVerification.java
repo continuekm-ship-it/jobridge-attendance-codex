@@ -69,7 +69,7 @@ final class C05MigrationVerification {
     }
     record History(int rank, String version, String description, String type, String script, Integer checksum,
             String installedBy, String installedOn, Integer executionTime, boolean success) { }
-    record Migration(String script, String sha, int tables, int columns, int checksum) { }
+    record Migration(String script, String historyScript, String sha, int tables, int columns, int checksum) { }
     record Snapshot(List<Table> tables, List<Column> columns, List<Constraint> constraints, List<Index> indexes,
             Map<String, Long> rowCounts, List<History> history) {
         Snapshot {
@@ -138,7 +138,8 @@ final class C05MigrationVerification {
                     require(sha.equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                             .digest(sql.toString().getBytes(StandardCharsets.UTF_8)))), "DDL_EXPECTED_HASH");
                 }
-                migrationRecords.add(new Migration(script, sha, node.path("tables").asInt(),
+                // Flyway 12.4 records the resource's relative path as the script in its history.
+                migrationRecords.add(new Migration(script, resource.getRelativePath(), sha, node.path("tables").asInt(),
                         node.path("columns").asInt(), ChecksumCalculator.calculate(resource)));
             }
             return parseDesign(root, migrationRecords);
@@ -188,7 +189,7 @@ final class C05MigrationVerification {
                         foreign.group(2), names(foreign.group(3)), foreign.group(4), foreign.group(5), null));
             } else if ("CHECK".equals(kind)) {
                 constraints.add(new Constraint(table, name, kind, List.of(), null, null, List.of(),
-                        null, null, expression(parenthesized(body, "CHECK "), identifiers.get(table))));
+                        null, null, checkExpression(parenthesized(body, "CHECK "), identifiers.get(table))));
             } else {
                 String prefix = switch (kind) {
                     case "PK" -> "PRIMARY KEY ";
@@ -287,7 +288,7 @@ final class C05MigrationVerification {
 
     private static Integer integer(String text) { return text == null ? null : Integer.valueOf(text); }
 
-    private static String expression(String source, Set<String> ids) {
+    private static List<String> expressionTokens(String source, Set<String> ids) {
         require(source != null && !source.isBlank(), "EXPRESSION_FORMAT");
         var tokens = new ArrayList<String>();
         var matcher = EXPRESSION_TOKEN.matcher(source);
@@ -304,6 +305,11 @@ final class C05MigrationVerification {
                 tokens.add(lower(token));
             }
         }
+        return tokens;
+    }
+
+    private static String expression(String source, Set<String> ids) {
+        var tokens = expressionTokens(source, ids);
         int depth = 0;
         for (String token : tokens) {
             if ("(".equals(token)) depth++;
@@ -316,6 +322,139 @@ final class C05MigrationVerification {
         }
         require(!tokens.isEmpty(), "EXPRESSION_FORMAT");
         return String.join(" ", tokens);
+    }
+
+    private static String checkExpression(String source, Set<String> ids) {
+        require(source != null && source.length() <= 1_024, "EXPRESSION_FORMAT");
+        var tokens = expressionTokens(source, ids);
+        require(tokens.size() <= 512, "EXPRESSION_FORMAT");
+        return new CheckParser(tokens, ids).parse();
+    }
+
+    /** Grammar restricted to the deterministic predicates and scalar values used by the fixed DDL. */
+    private static final class CheckParser {
+        private static final Set<String> FUNCTIONS = Set.of("char_length", "trim", "second", "json_valid");
+        private static final Set<String> COMPARISONS = Set.of("=", "<>", "!=", "<", ">", "<=", ">=", "regexp");
+        private static final Pattern NUMBER = Pattern.compile("[0-9]+");
+        private final List<String> tokens;
+        private final Set<String> identifiers;
+        private int cursor;
+
+        private record Node(String text, boolean predicate, String operator, List<Node> operands) {
+            Node(String text, boolean predicate) {
+                this(text, predicate, null, List.of());
+            }
+
+            String render() {
+                if (operator == null) return text;
+                return "(" + String.join(" " + operator + " ", operands.stream().map(Node::render).toList()) + ")";
+            }
+        }
+
+        CheckParser(List<String> tokens, Set<String> identifiers) {
+            this.tokens = tokens;
+            this.identifiers = identifiers;
+        }
+
+        String parse() {
+            Node node = disjunction(0);
+            require(node.predicate && cursor == tokens.size(), "EXPRESSION_FORMAT");
+            return node.render();
+        }
+
+        private Node disjunction(int depth) {
+            return logical("or", () -> conjunction(depth));
+        }
+
+        private Node conjunction(int depth) {
+            return logical("and", () -> predicate(depth));
+        }
+
+        private Node logical(String operator, java.util.function.Supplier<Node> operand) {
+            Node first = operand.get();
+            if (!take(operator)) return first;
+            var terms = new ArrayList<Node>();
+            append(terms, operator, first);
+            do {
+                append(terms, operator, operand.get());
+            } while (take(operator));
+            return new Node(null, true, operator, terms);
+        }
+
+        private static void append(List<Node> terms, String operator, Node node) {
+            require(node.predicate, "EXPRESSION_FORMAT");
+            // AND and OR are individually associative. Preserve operand order and mixed groupings.
+            if (operator.equals(node.operator)) terms.addAll(node.operands);
+            else terms.add(node);
+        }
+
+        private Node predicate(int depth) {
+            Node left = primary(depth);
+            String operator = peek();
+            if (COMPARISONS.contains(operator)) {
+                cursor++;
+                return new Node(value(left) + " " + operator + " " + value(primary(depth)), true);
+            }
+            if (take("is")) {
+                boolean not = take("not");
+                expect("null");
+                return new Node(value(left) + (not ? " is not null" : " is null"), true);
+            }
+            if (take("between")) {
+                String lower = value(primary(depth));
+                expect("and"); // This AND separates the bounds; it is not a logical connective.
+                return new Node(value(left) + " between " + lower + " and " + value(primary(depth)), true);
+            }
+            if (take("in")) {
+                expect("(");
+                var members = new ArrayList<String>();
+                do {
+                    members.add(value(primary(depth)));
+                } while (take(","));
+                expect(")");
+                return new Node(value(left) + " in (" + String.join(", ", members) + ")", true);
+            }
+            return left;
+        }
+
+        private Node primary(int depth) {
+            require(depth <= 32, "EXPRESSION_FORMAT");
+            if (take("(")) {
+                Node grouped = disjunction(depth + 1);
+                expect(")");
+                return grouped;
+            }
+            String token = peek();
+            require(!token.isEmpty(), "EXPRESSION_FORMAT");
+            cursor++;
+            if (FUNCTIONS.contains(token) && take("(")) {
+                String argument = value(primary(depth + 1));
+                expect(")");
+                return new Node(token + "(" + argument + ")", false);
+            }
+            require(identifiers.contains(token) || token.startsWith("'") || NUMBER.matcher(token).matches(),
+                    "EXPRESSION_FORMAT");
+            return new Node(token, false);
+        }
+
+        private static String value(Node node) {
+            require(!node.predicate, "EXPRESSION_FORMAT");
+            return node.text;
+        }
+
+        private String peek() {
+            return cursor == tokens.size() ? "" : tokens.get(cursor);
+        }
+
+        private boolean take(String token) {
+            if (!token.equals(peek())) return false;
+            cursor++;
+            return true;
+        }
+
+        private void expect(String token) {
+            require(take(token), "EXPRESSION_FORMAT");
+        }
     }
 
     private static boolean wholeParentheses(List<String> tokens) {
@@ -506,8 +645,14 @@ final class C05MigrationVerification {
         String identity = safeKey(key, constraints);
         if ("CHECK".equals(kind)) {
             require(keys == null && ref == null && check != null, "CHECK_DETAILS_" + identity);
+            String expression;
+            try {
+                expression = checkExpression(check.expression, identifiers.getOrDefault(key.table, Set.of()));
+            } catch (Rejected failure) {
+                throw new Rejected("EXPRESSION_FORMAT_" + identity);
+            }
             return new Constraint(key.table, key.name, kind, List.of(), null, null, List.of(), null, null,
-                    columnExpression(check.expression, key.table, identity));
+                    expression);
         }
         require(keys != null && !keys.isEmpty() && check == null, "KEY_DETAILS_" + identity);
         boolean foreign = "FK".equals(kind);
@@ -662,7 +807,7 @@ final class C05MigrationVerification {
             String version = migration.script.substring(1, 4);
             String description = migration.script.substring(6, migration.script.length() - 4).replace('_', ' ');
             require(row.rank == i + 1 && version.equals(row.version) && row.success
-                    && "SQL".equals(row.type) && migration.script.equals(row.script)
+                    && "SQL".equals(row.type) && migration.historyScript.equals(row.script)
                     && description.equals(row.description) && PRINCIPAL.equals(row.installedBy)
                     && row.installedOn != null && !row.installedOn.isBlank()
                     && row.executionTime != null && row.executionTime >= 0, "HISTORY_ROW_V" + version);

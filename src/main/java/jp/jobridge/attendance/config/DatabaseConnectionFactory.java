@@ -14,11 +14,19 @@ import java.util.function.Supplier;
 import javax.sql.DataSource;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import jp.jobridge.attendance.config.ValidatingDataSource.C05Jdbc;
+import jp.jobridge.attendance.config.ValidatingDataSource.C05Kind;
+import jp.jobridge.attendance.config.ValidatingDataSource.C05Phase;
+import jp.jobridge.attendance.config.ValidatingDataSource.C05Reason;
+import jp.jobridge.attendance.config.ValidatingDataSource.C05Sql;
 import jp.jobridge.attendance.config.migration.FoundationMigrationTool.ConnectionRequest;
 import org.springframework.core.env.Environment;
 
 /** Fixed runtime refusal and a package-local pool assembly path for injected drivers. */
 public final class DatabaseConnectionFactory {
+    static final int CONNECT_TIMEOUT_SECONDS = 3;
+    private static final int CONNECT_TIMEOUT_MILLIS = CONNECT_TIMEOUT_SECONDS * 1000;
+
     private DatabaseConnectionFactory() { }
 
     static void requireDatabaseFree(Environment environment) {
@@ -42,7 +50,7 @@ public final class DatabaseConnectionFactory {
         var config = new HikariConfig();
         config.setMaximumPoolSize(4);
         config.setMinimumIdle(1);
-        config.setConnectionTimeout(3000);
+        config.setConnectionTimeout(CONNECT_TIMEOUT_MILLIS);
         config.setValidationTimeout(1000);
         config.setIdleTimeout(600000);
         config.setMaxLifetime(1800000);
@@ -51,7 +59,7 @@ public final class DatabaseConnectionFactory {
         config.setRegisterMbeans(false);
         config.setAllowPoolSuspension(false);
         // Keep driver options separate from the fixed URL.
-        config.addDataSourceProperty("connectTimeout", "3000");
+        config.addDataSourceProperty("connectTimeout", Integer.toString(CONNECT_TIMEOUT_MILLIS));
         config.addDataSourceProperty("socketTimeout", "10000");
         config.addDataSourceProperty("allowMultiQueries", "false");
         config.addDataSourceProperty("allowLocalInfile", "false");
@@ -68,24 +76,66 @@ public final class DatabaseConnectionFactory {
         return preparePool(profile, username, password, expected, driver, false);
     }
 
+    public static final class C05SourceFailure extends IllegalStateException {
+        enum Phase { C05_SOURCE_PREPARE, C05_INITIAL_LOAN, C05_SOURCE_STOPPED, C05_SOURCE_SHUTDOWN }
+        private final Phase phase;
+
+        C05SourceFailure(Phase phase) {
+            super(phase.name(), null);
+            this.phase = phase;
+        }
+
+        public boolean shutdownFailed() { return phase == Phase.C05_SOURCE_SHUTDOWN; }
+    }
+
+    public record C05Diagnostics(String firstFailure, boolean cleanupFailed) { }
+
     /** Consumes a request that only the fixed-refusal migration tool can mint internally. */
     public static void withMigrationSource(ConnectionRequest request, Consumer<DataSource> operation) {
+        withMigrationSource(request, operation, ignored -> { });
+    }
+
+    public static void withMigrationSource(ConnectionRequest request, Consumer<DataSource> operation,
+            Consumer<C05Diagnostics> diagnostics) {
         if (request == null || operation == null) {
             throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.POLICY_UNAPPROVED);
         }
         var expected = new DatabaseSessionValidator.Expected(request.version(), request.schema(),
                 request.account(), request.dataDirectory(), request.sqlModes());
-        try (var source = preparePool(request.profile(), request.username(), request.password(),
-                expected, request.driver(), true)) {
+        boolean c05 = isC05(request.profile(), request.account());
+        ValidatingDataSource prepared;
+        try {
+            prepared = preparePool(request.profile(), request.username(), request.password(),
+                    expected, request.driver(), true);
+        } catch (RuntimeException failure) {
+            if (c05) {
+                var first = new ValidatingDataSource.C05Failure(C05Phase.PREPARATION, C05Kind.CONTROL, C05Jdbc.OTHER,
+                        C05Sql.NONE, C05Reason.SOURCE_REJECTED, null, null);
+                diagnostics.accept(new C05Diagnostics(first.code(), false));
+                throw new C05SourceFailure(C05SourceFailure.Phase.C05_SOURCE_PREPARE);
+            }
+            throw failure;
+        }
+        try (var source = prepared) {
             try (var connection = source.getConnection()) {
                 if (connection.isClosed()) {
+                    if (c05) source.rejectInitialLoan();
                     throw new SQLException("DATABASE_CONNECTION_REJECTED");
                 }
+            } catch (SQLException | RuntimeException failure) {
+                if (c05) throw new C05SourceFailure(C05SourceFailure.Phase.C05_INITIAL_LOAN);
+                throw failure;
             }
             operation.accept(source);
-            if (isC05(request.profile(), request.account())) source.requireMigrationHealthy();
+            if (c05) source.requireMigrationHealthy();
         } catch (SQLException failure) {
             throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INSPECTION_FAILED);
+        } finally {
+            if (c05) {
+                var first = prepared.firstMigrationFailure();
+                diagnostics.accept(new C05Diagnostics(first == null ? null : first.code(),
+                        prepared.migrationCleanupFailed()));
+            }
         }
     }
 
@@ -98,6 +148,10 @@ public final class DatabaseConnectionFactory {
 
     public static void stopC05Migration(DataSource source) {
         if (source instanceof ValidatingDataSource guarded) guarded.stopMigration();
+    }
+
+    public static void stopC05AfterLibraryFailure(DataSource source) {
+        if (source instanceof ValidatingDataSource guarded) guarded.stopAfterLibraryFailure();
     }
 
     static boolean isC05(String profile, String account) {
@@ -175,10 +229,14 @@ public final class DatabaseConnectionFactory {
                 connect.delegateMigration();
                 try {
                     connection = driver.connect(url, arguments);
-                    if (connection == null) throw new SQLException("C05_MIGRATION_PHYSICAL");
+                    if (connection == null) {
+                        stop.migrationFailed(C05Phase.PHYSICAL_CONNECT, C05Kind.CONTROL, C05Jdbc.CONNECT,
+                                C05Sql.NONE, C05Reason.NULL_CONNECTION);
+                        throw new SQLException("C05_MIGRATION_PHYSICAL");
+                    }
                     migrationPhysical.add(connection);
                 } catch (SQLException | RuntimeException failure) {
-                    stop.migrationFailed();
+                    stop.migrationFailure(C05Phase.PHYSICAL_CONNECT, C05Jdbc.CONNECT, C05Sql.NONE, failure);
                     throw new SQLException("C05_MIGRATION_PHYSICAL");
                 } finally {
                     arguments.remove("password");
@@ -198,11 +256,14 @@ public final class DatabaseConnectionFactory {
             stop.beginMigrationJdbc();
             return ValidatingDataSource.migrationPhysicalGuard(connection, stop);
         } catch (SQLException | RuntimeException failure) {
-            if (migrationPhysical != null) stop.migrationFailed();
+            if (migrationPhysical != null) stop.migrationFailure(C05Phase.PHYSICAL_INITIALIZE,
+                    C05Jdbc.GET_CONNECTION, C05Sql.SESSION_CHECK, failure);
             if (connection != null) {
                 try {
                     connection.close();
                 } catch (SQLException | RuntimeException closeFailure) {
+                    if (migrationPhysical != null) stop.migrationFailure(C05Phase.RETURN, C05Jdbc.CLOSE,
+                            C05Sql.NONE, closeFailure);
                     stop.physicalCloseFailed(failure);
                     throw stop.rejection();
                 }
@@ -249,10 +310,16 @@ public final class DatabaseConnectionFactory {
                     if (!connection.isClosed()) failed = true;
                 } catch (SQLException | RuntimeException failure) {
                     failed = true;
+                    stop.migrationFailure(C05Phase.SHUTDOWN, C05Jdbc.CLOSE, C05Sql.NONE, failure);
                 }
             }
-            if (failed) stop.releaseFailed();
-            if (stop.stopped()) throw new IllegalStateException("C05_MIGRATION_PHYSICAL_CLOSE_OR_STOP");
+            if (failed) {
+                stop.migrationFailed(C05Phase.SHUTDOWN, C05Kind.CONTROL, C05Jdbc.CLOSE, C05Sql.NONE,
+                        C05Reason.CLEANUP_FAILED);
+                stop.releaseFailed();
+            }
+            if (stop.releaseFailure()) throw new C05SourceFailure(C05SourceFailure.Phase.C05_SOURCE_SHUTDOWN);
+            if (stop.stopped()) throw new C05SourceFailure(C05SourceFailure.Phase.C05_SOURCE_STOPPED);
         }
     }
 

@@ -9,11 +9,17 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
@@ -28,6 +34,152 @@ import jp.jobridge.attendance.config.DatabaseConnectionFactory;
 import jp.jobridge.attendance.config.migration.MigrationSafetyValidator.Target;
 
 class FoundationMigrationToolTests {
+    @ParameterizedTest
+    @ValueSource(strings = {"T06_ONLY", "T06_T07", "WARNING_CHAIN", "WSREP_ABSENT"})
+    @Timeout(25)
+    @ExtendWith(OutputCaptureExtension.class)
+    void realC05EntryMigratesAndValidatesWithFakeJdbc(String scenario, CapturedOutput output) throws SQLException {
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verifier = C05MigrationVerification.load(resources);
+        var fixture = new FlywayJdbc(scenario, C05MigrationVerificationTests.fixture(verifier));
+        var driver = mock(Driver.class);
+        when(driver.connect(eq(Target.TEST.url()), any())).thenAnswer(ignored -> fixture.open());
+        var password = "fixture-only".toCharArray();
+        boolean approveT07 = !"T06_ONLY".equals(scenario);
+        var terminal = approvedTerminal(password, approveT07);
+        var result = runC05Entry(terminal, resources, verifier, driver);
+
+        assertEquals(new FoundationMigrationTool.EntryResult(5, approveT07 ? 0 : null), result);
+        assertArrayEquals(new char[password.length], password);
+        assertEquals(1, fixture.emptyReads.get());
+        assertEquals(approveT07 ? 3 : 1, fixture.snapshotReads.get());
+        assertEquals(1, fixture.historyCreates.get());
+        assertEquals(1, fixture.historyIndexes.get());
+        assertEquals(14, fixture.businessDdl.get());
+        assertEquals(verifier.businessTables().stream().map(C05MigrationVerification.Table::name)
+                .collect(Collectors.toSet()), fixture.businessTables);
+        assertEquals(5, fixture.history.size());
+        assertEquals(approveT07, fixture.explicitValidateReads.get() > 0);
+        assertTrue(fixture.lockReleases.get() > 0);
+        assertTrue(fixture.wsrepLookupReads.get() > 0);
+        assertEquals(0, fixture.wsrepDirectReads.get());
+        assertFalse(fixture.issuedConnections.isEmpty());
+        assertTrue(fixture.issuedConnections.stream().allMatch(AtomicBoolean::get));
+        if ("WARNING_CHAIN".equals(scenario)) {
+            assertEquals(1, fixture.warningReads.get());
+            assertTrue(fixture.moreResultsReads.get() > 0);
+        }
+        assertFalse(output.getAll().contains(fixture.diagnostic));
+        assertFalse(output.getAll().contains("Failed to set login timeout"));
+        assertFalse(output.getAll().contains("Timed-out waiting for add connection executor"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"WSREP_ON", "WSREP_INVALID", "WSREP_NULL", "WSREP_DUPLICATE_ROWS",
+            "WSREP_NO_RESULT_ROW", "WSREP_READ_ERROR", "OTHER_UNKNOWN_VARIABLE"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void wsrepFailuresStopBeforeMigration(String scenario, CapturedOutput output) throws SQLException {
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verifier = C05MigrationVerification.load(resources);
+        var fixture = new FlywayJdbc(scenario, C05MigrationVerificationTests.fixture(verifier));
+        var driver = mock(Driver.class);
+        when(driver.connect(eq(Target.TEST.url()), any())).thenAnswer(ignored -> fixture.open());
+        var terminal = approvedTerminal(fixture.diagnostic.toCharArray(), true);
+        var failure = assertThrows(IllegalStateException.class, () -> runC05Entry(terminal, resources, verifier, driver));
+        String first = switch (scenario) {
+            case "WSREP_ON" -> "kind=CONTROL jdbc=RESULT_READ sql=WSREP_CHECK reason=WSREP_ON";
+            case "WSREP_INVALID" -> "kind=CONTROL jdbc=RESULT_READ sql=WSREP_CHECK reason=WSREP_VALUE";
+            case "WSREP_NULL", "WSREP_DUPLICATE_ROWS" -> "kind=CONTROL jdbc=RESULT_READ sql=WSREP_CHECK reason=WSREP_RESULT";
+            case "WSREP_NO_RESULT_ROW" -> "kind=CONTROL jdbc=RESULT_NEXT sql=WSREP_CHECK reason=WSREP_RESULT";
+            case "WSREP_READ_ERROR" -> "kind=DRIVER_SQL jdbc=EXECUTE_QUERY sql=WSREP_CHECK"
+                    + " reason=DRIVER_EXCEPTION state=HY000 vendor=1193";
+            case "OTHER_UNKNOWN_VARIABLE" -> "kind=DRIVER_SQL jdbc=EXECUTE_QUERY sql=SESSION_CHECK"
+                    + " reason=DRIVER_EXCEPTION state=HY000 vendor=1193";
+            default -> throw new AssertionError(scenario);
+        };
+        assertEquals("C05_T06_MIGRATE C05_FIRST phase=LOAN_JDBC " + first, failure.getMessage());
+        assertEquals(0, fixture.wsrepDirectReads.get());
+        assertEquals(1, fixture.wsrepLookupReads.get());
+        assertEquals(0, fixture.historyCreates.get());
+        assertEquals(0, fixture.businessDdl.get());
+        assertNull(failure.getCause());
+        assertFalse(output.getAll().contains(fixture.diagnostic));
+        verify(terminal, times(3)).line(anyString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FIRST_LOAN", "INITIALIZE", "PRECHECK", "PRECHECK_AND_CLOSE", "HISTORY_INDEX",
+            "HISTORY_LOCK", "LOCK_REJECT", "VALIDATE", "LIBRARY_VALIDATE", "CLOSE"})
+    @Timeout(25)
+    @ExtendWith(OutputCaptureExtension.class)
+    void realC05EntryReportsPhaseAndKeepsShutdownSeparate(String scenario, CapturedOutput output) throws SQLException {
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verifier = C05MigrationVerification.load(resources);
+        var fixture = new FlywayJdbc(scenario, C05MigrationVerificationTests.fixture(verifier));
+        var driver = mock(Driver.class);
+        when(driver.connect(eq(Target.TEST.url()), any())).thenAnswer(ignored -> {
+            if ("FIRST_LOAN".equals(scenario)) throw new SQLException(fixture.diagnostic, "08001", 1045);
+            return fixture.open();
+        });
+        var password = fixture.diagnostic.toCharArray();
+        var terminal = approvedTerminal(password, true);
+
+        var failure = assertThrows(IllegalStateException.class, () -> runC05Entry(terminal, resources, verifier, driver));
+        String code = failure.getMessage();
+        if ("CLOSE".equals(scenario)) {
+            assertTrue(code.matches("C05_SOURCE_SHUTDOWN C05_FIRST phase=(RETURN|SHUTDOWN)"
+                    + " kind=DRIVER_SQL jdbc=CLOSE sql=NONE reason=DRIVER_EXCEPTION vendor=0"), code);
+        } else {
+            assertEquals(switch (scenario) {
+                case "FIRST_LOAN" -> "C05_INITIAL_LOAN C05_FIRST phase=PHYSICAL_CONNECT kind=DRIVER_SQL"
+                        + " jdbc=CONNECT sql=NONE reason=DRIVER_EXCEPTION state=08001 vendor=1045";
+                case "INITIALIZE" -> "C05_INITIAL_LOAN C05_FIRST phase=PHYSICAL_INITIALIZE kind=CONTROL"
+                        + " jdbc=RESULT_READ sql=SESSION_CHECK reason=FOREIGN_KEYS";
+                case "PRECHECK", "PRECHECK_AND_CLOSE" -> "C05_T06_SCHEMA_READ C05_FIRST phase=LOAN_JDBC"
+                        + " kind=DRIVER_SQL jdbc=EXECUTE_QUERY sql=SCHEMA_METADATA reason=DRIVER_EXCEPTION vendor=0"
+                        + ("PRECHECK_AND_CLOSE".equals(scenario) ? " C05_SOURCE_SHUTDOWN" : "");
+                case "HISTORY_INDEX" -> "C05_T06_MIGRATE C05_FIRST phase=LOAN_JDBC kind=DRIVER_SQL"
+                        + " jdbc=EXECUTE sql=HISTORY_INDEX reason=DRIVER_EXCEPTION state=42000 vendor=1142";
+                case "HISTORY_LOCK" -> "C05_T06_MIGRATE C05_FIRST phase=LOAN_JDBC kind=DRIVER_SQL"
+                        + " jdbc=EXECUTE sql=HISTORY_LOCK reason=DRIVER_EXCEPTION vendor=1142";
+                case "LOCK_REJECT" -> "C05_T06_MIGRATE C05_FIRST phase=LOAN_JDBC kind=CONTROL"
+                        + " jdbc=RESULT_READ sql=NAMED_LOCK_ACQUIRE reason=LOCK_RESULT";
+                case "VALIDATE" -> "C05_T07_VALIDATE C05_FIRST phase=LOAN_JDBC kind=DRIVER_SQL"
+                        + " jdbc=EXECUTE_QUERY sql=HISTORY_READ reason=DRIVER_EXCEPTION vendor=0";
+                case "LIBRARY_VALIDATE" -> "C05_T07_VALIDATE C05_FIRST phase=FLYWAY kind=LIBRARY_INTERNAL"
+                        + " jdbc=OTHER sql=NONE reason=CALLBACK_FAILED";
+                default -> throw new AssertionError(scenario);
+            }, code);
+        }
+        assertNull(failure.getCause());
+        assertEquals(0, failure.getSuppressed().length);
+        assertArrayEquals(new char[password.length], password);
+        assertFalse(code.contains(fixture.diagnostic));
+        assertFalse(output.getAll().contains(fixture.diagnostic));
+        if (Set.of("FIRST_LOAN", "INITIALIZE", "PRECHECK", "PRECHECK_AND_CLOSE", "HISTORY_INDEX",
+                "HISTORY_LOCK", "LOCK_REJECT").contains(scenario)) {
+            verify(terminal, times(3)).line(anyString());
+            assertEquals("HISTORY_LOCK".equals(scenario) ? 3 : 0, fixture.businessDdl.get());
+            assertEquals(0, fixture.snapshotReads.get());
+            assertEquals(0, fixture.history.size());
+        }
+    }
+
+    private static FoundationMigrationTool.Terminal approvedTerminal(char[] password, boolean approveT07) {
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.11.20-MariaDB", "C:/fixture/",
+                "APPROVE C05 T06 BKP-C05-PRE", approveT07 ? "APPROVE C05 T07" : "");
+        when(terminal.password()).thenReturn(password);
+        return terminal;
+    }
+
+    private static FoundationMigrationTool.EntryResult runC05Entry(FoundationMigrationTool.Terminal terminal,
+            VerifiedMigrationResourceProvider resources, C05MigrationVerification verifier, Driver driver) {
+        return FoundationMigrationTool.runEntry(new String[]{"--c05-t06", "--target=test"}, terminal,
+                () -> new FoundationMigrationTool.EntryPreparation(resources, verifier, driver));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"HISTORY_INDEX", "LOCK_RELEASE"})
     @Timeout(18)
@@ -160,15 +312,34 @@ class FoundationMigrationToolTests {
     }
 
     private static final class FlywayJdbc {
+        private static final Pattern BUSINESS_TABLE = Pattern.compile("CREATE TABLE `([a-z0-9_]+)`\\s*\\(",
+                Pattern.CASE_INSENSITIVE);
+        private static final List<String> HISTORY_COLUMNS = List.of("installed_rank", "version", "description", "type",
+                "script", "checksum", "installed_by", "installed_on", "execution_time", "success");
         private final String diagnostic = "c05-test-" + java.util.UUID.randomUUID();
         private final String scenario;
+        private final C05MigrationVerification.Snapshot fixtureSnapshot;
         private final AtomicInteger historyCreates = new AtomicInteger();
         private final AtomicInteger historyIndexes = new AtomicInteger();
         private final AtomicInteger businessDdl = new AtomicInteger();
         private final AtomicInteger lockReleases = new AtomicInteger();
+        private final AtomicInteger emptyReads = new AtomicInteger();
+        private final AtomicInteger snapshotReads = new AtomicInteger();
+        private final AtomicInteger explicitValidateReads = new AtomicInteger();
+        private final AtomicInteger wsrepDirectReads = new AtomicInteger();
+        private final AtomicInteger wsrepLookupReads = new AtomicInteger();
+        private final AtomicInteger warningReads = new AtomicInteger();
+        private final AtomicInteger moreResultsReads = new AtomicInteger();
+        private final List<C05MigrationVerification.History> history = new ArrayList<>();
+        private final Set<String> businessTables = new HashSet<>();
         private final List<AtomicBoolean> issuedConnections = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-        FlywayJdbc(String scenario) { this.scenario = scenario; }
+        FlywayJdbc(String scenario) { this(scenario, null); }
+
+        FlywayJdbc(String scenario, C05MigrationVerification.Snapshot fixtureSnapshot) {
+            this.scenario = scenario;
+            this.fixtureSnapshot = fixtureSnapshot;
+        }
 
         Connection open() throws SQLException {
             Connection connection = mock(Connection.class);
@@ -178,7 +349,9 @@ class FoundationMigrationToolTests {
             when(connection.isClosed()).thenAnswer(ignored -> closed.get());
             when(connection.isValid(1)).thenAnswer(ignored -> !closed.get());
             doAnswer(ignored -> {
-                if ("CLOSE".equals(scenario)) throw new SQLException(diagnostic);
+                if ("CLOSE".equals(scenario) || "PRECHECK_AND_CLOSE".equals(scenario)) {
+                    throw new SQLException(diagnostic);
+                }
                 closed.set(true);
                 return null;
             }).when(connection).close();
@@ -199,22 +372,76 @@ class FoundationMigrationToolTests {
                     .thenAnswer(ignored -> result(historyCreates.get() > 0, historyCreates.get(), null));
             when(connection.createStatement()).thenAnswer(ignored -> {
                 Statement statement = mock(Statement.class);
-                when(statement.getUpdateCount()).thenReturn(-1);
-                when(statement.executeQuery(anyString())).thenAnswer(call ->
-                        inspection(autoCommit.get(), !"INITIALIZE".equals(scenario)));
-                doAnswer(call -> executeDdl(call.getArgument(0))).when(statement).execute(anyString());
+                var updateCount = new AtomicInteger(-1);
+                var pendingWarning = new AtomicBoolean();
+                when(statement.getUpdateCount()).thenAnswer(call -> updateCount.get());
+                if ("WARNING_CHAIN".equals(scenario)) {
+                    when(statement.getMoreResults()).thenAnswer(call -> {
+                        moreResultsReads.incrementAndGet();
+                        updateCount.set(-1);
+                        return false;
+                    });
+                    when(statement.getWarnings()).thenAnswer(call -> {
+                        if (!pendingWarning.compareAndSet(true, false)) return null;
+                        warningReads.incrementAndGet();
+                        var warning = new java.sql.SQLWarning(diagnostic, null, 1000, new SQLException(diagnostic));
+                        warning.setNextWarning(new java.sql.SQLWarning(diagnostic, null, 1001));
+                        return warning;
+                    });
+                }
+                when(statement.executeQuery(anyString())).thenAnswer(call -> {
+                    String sql = call.getArgument(0);
+                    if (fixtureSnapshot == null || sql.contains("@@global.datadir")) {
+                        return inspection(autoCommit.get(), !"INITIALIZE".equals(scenario));
+                    }
+                    boolean empty = historyCreates.get() == 0;
+                    if (sql.contains("information_schema.TABLES")) {
+                        (empty ? emptyReads : snapshotReads).incrementAndGet();
+                        if ("PRECHECK".equals(scenario) || "PRECHECK_AND_CLOSE".equals(scenario)) {
+                            throw new SQLException(diagnostic);
+                        }
+                    }
+                    var snapshot = new C05MigrationVerification.Snapshot(fixtureSnapshot.tables(),
+                            fixtureSnapshot.columns(), fixtureSnapshot.constraints(), fixtureSnapshot.indexes(),
+                            fixtureSnapshot.rowCounts(), List.copyOf(history));
+                    return C05MigrationVerificationTests.metadataRows(snapshot, empty, sql, (query, rows) -> { });
+                });
+                doAnswer(call -> {
+                    int before = businessDdl.get();
+                    boolean result = executeDdl(call.getArgument(0));
+                    if ("WARNING_CHAIN".equals(scenario)) {
+                        updateCount.set(0);
+                        pendingWarning.set(before == 0 && businessDdl.get() == 1);
+                    }
+                    return result;
+                }).when(statement).execute(anyString());
                 return statement;
             });
             when(connection.prepareStatement(anyString())).thenAnswer(call -> {
                 String sql = call.getArgument(0);
                 PreparedStatement statement = mock(PreparedStatement.class);
-                when(statement.executeQuery()).thenAnswer(ignored -> query(sql));
+                var parameters = new HashMap<Integer, Object>();
+                if (fixtureSnapshot != null) {
+                    doAnswer(value -> recordParameter(parameters, value)).when(statement).setInt(anyInt(), anyInt());
+                    doAnswer(value -> recordParameter(parameters, value)).when(statement).setString(anyInt(), anyString());
+                    doAnswer(value -> recordParameter(parameters, value)).when(statement).setBoolean(anyInt(), anyBoolean());
+                    when(statement.executeUpdate()).thenAnswer(ignored -> insertHistory(sql, parameters));
+                }
+                when(statement.executeQuery()).thenAnswer(ignored -> query(sql, parameters));
                 when(statement.execute()).thenAnswer(ignored -> {
                     if (sql.startsWith("SELECT RELEASE_LOCK(")) {
                         lockReleases.incrementAndGet();
+                        if (fixtureSnapshot != null) return true;
                         throw new SQLException(diagnostic, "HY000", 1);
                     }
                     if (sql.startsWith("SET foreign_key_checks=")) return false;
+                    if (fixtureSnapshot != null && sql.equals(
+                            "SELECT * FROM `jobridge_attendance_test`.`flyway_schema_history` FOR UPDATE")) {
+                        if ("HISTORY_LOCK".equals(scenario)) {
+                            throw new SQLException(diagnostic, "INVALID_" + diagnostic, 1142);
+                        }
+                        return true;
+                    }
                     throw new SQLException(diagnostic);
                 });
                 when(statement.getResultSet()).thenAnswer(ignored -> result(true, 1, "1"));
@@ -224,7 +451,8 @@ class FoundationMigrationToolTests {
         }
 
         private boolean executeDdl(String text) throws SQLException {
-            String sql = text.stripLeading().toUpperCase(Locale.ROOT);
+            String sql = text.replaceFirst("(?m)\\A(?:\\s*--[^\\r\\n]*\\R)*", "")
+                    .stripLeading().toUpperCase(Locale.ROOT);
             if (sql.startsWith("CREATE TABLE") && sql.contains("FLYWAY_SCHEMA_HISTORY")) {
                 historyCreates.incrementAndGet();
                 return false;
@@ -235,23 +463,115 @@ class FoundationMigrationToolTests {
                 return false;
             }
             businessDdl.incrementAndGet();
+            var table = BUSINESS_TABLE.matcher(sql);
+            if (fixtureSnapshot != null && table.lookingAt()
+                    && businessTables.add(table.group(1).toLowerCase(Locale.ROOT))) return false;
             throw new SQLException(diagnostic);
         }
 
-        private ResultSet query(String text) throws SQLException {
+        private static Object recordParameter(Map<Integer, Object> parameters,
+                org.mockito.invocation.InvocationOnMock call) {
+            parameters.put(call.getArgument(0), call.getArgument(1));
+            return null;
+        }
+
+        private int insertHistory(String sql, Map<Integer, Object> parameters) throws SQLException {
+            if (!sql.startsWith("INSERT INTO") || !sql.contains("flyway_schema_history")) {
+                throw new SQLException(diagnostic);
+            }
+            history.add(new C05MigrationVerification.History((Integer) parameters.get(1), (String) parameters.get(2),
+                    (String) parameters.get(3), (String) parameters.get(4), (String) parameters.get(5),
+                    (Integer) parameters.get(6), (String) parameters.get(7), "2000-01-01 00:00:00",
+                    (Integer) parameters.get(8), (Boolean) parameters.get(9)));
+            return 1;
+        }
+
+        private ResultSet query(String text, Map<Integer, Object> parameters) throws SQLException {
             String sql = text.strip().toUpperCase(Locale.ROOT);
+            if (sql.startsWith("SELECT CASE") && sql.contains("FROM INFORMATION_SCHEMA.GLOBAL_VARIABLES")
+                    && sql.endsWith("WHERE VARIABLE_NAME = 'WSREP_ON'")) {
+                wsrepLookupReads.incrementAndGet();
+                assertTrue(sql.contains("WHEN COUNT(*) = 0 THEN 0"));
+                assertTrue(sql.contains("WHEN COUNT(*) = 1 AND MIN(CAST(VARIABLE_VALUE AS BINARY)) = 'OFF' THEN 1"));
+                assertTrue(sql.contains("WHEN COUNT(*) = 1 AND MIN(CAST(VARIABLE_VALUE AS BINARY)) = 'ON' THEN 2"));
+                if ("WSREP_READ_ERROR".equals(scenario)) throw new SQLException(diagnostic, "HY000", 1193);
+                int state = switch (scenario) {
+                    case "WSREP_ABSENT" -> 0;
+                    case "WSREP_ON" -> 2;
+                    case "WSREP_INVALID" -> 3;
+                    default -> 1;
+                };
+                ResultSet row = result(!"WSREP_NO_RESULT_ROW".equals(scenario), state, null);
+                if ("WSREP_DUPLICATE_ROWS".equals(scenario)) when(row.next()).thenReturn(true, true, false);
+                if ("WSREP_NULL".equals(scenario)) when(row.wasNull()).thenReturn(true);
+                return row;
+            }
             if (sql.equals("SELECT DATABASE()")) return result(true, 0, Target.TEST.schema);
             if (sql.equals("SELECT VERSION()")) return result(true, 0, "10.11.20-MariaDB");
             if (sql.equals("SELECT SUBSTRING_INDEX(USER(),'@',1)")) return result(true, 0, Target.TEST.user);
             if (sql.equals("SELECT @@FOREIGN_KEY_CHECKS")) return result(true, 1, "1");
-            if (sql.equals("SELECT @@SQL_SAFE_UPDATES") || sql.equals("SELECT @@GLOBAL.WSREP_ON")
+            if (sql.equals("SELECT @@GLOBAL.WSREP_ON")) {
+                wsrepDirectReads.incrementAndGet();
+                if ("WSREP_ABSENT".equals(scenario)) throw new SQLException(diagnostic, "HY000", 1193);
+                return result(true, 0, "0");
+            }
+            if (sql.equals("SELECT @@SQL_SAFE_UPDATES") && "OTHER_UNKNOWN_VARIABLE".equals(scenario)) {
+                throw new SQLException(diagnostic, "HY000", 1193);
+            }
+            if (sql.equals("SELECT @@SQL_SAFE_UPDATES")
                     || sql.startsWith("SELECT SUM(FOUND)")) return result(true, 0, "0");
-            if (sql.startsWith("SELECT COUNT(1) FROM INFORMATION_SCHEMA.SCHEMATA")
-                    || sql.equals("SELECT GET_LOCK(?,10)")) return result(true, 1, "1");
+            if (sql.equals("SELECT GET_LOCK(?,10)")) {
+                return result(true, "LOCK_REJECT".equals(scenario) ? 0 : 1, "1");
+            }
+            if (sql.startsWith("SELECT COUNT(1) FROM INFORMATION_SCHEMA.SCHEMATA")) return result(true, 1, "1");
             if (sql.startsWith("SELECT EVENT_NAME FROM INFORMATION_SCHEMA.EVENTS")
                     || sql.startsWith("SELECT VARIABLE_NAME FROM INFORMATION_SCHEMA.USER_VARIABLES")
                     || sql.startsWith("SHOW DATABASES LIKE")) return result(false, 0, null);
+            if (fixtureSnapshot != null && sql.startsWith("SELECT") && sql.contains("FLYWAY_SCHEMA_HISTORY")) {
+                if (snapshotReads.get() == 3) {
+                    explicitValidateReads.incrementAndGet();
+                    if ("VALIDATE".equals(scenario)) throw new SQLException(diagnostic);
+                }
+                return historyRows((Integer) parameters.getOrDefault(1, -1));
+            }
             throw new SQLException(diagnostic);
+        }
+
+        private ResultSet historyRows(int afterRank) throws SQLException {
+            var matching = history.stream().filter(h -> h.rank() > afterRank).toList();
+            var cursor = new AtomicInteger(-1);
+            var rows = mock(ResultSet.class);
+            var metadata = mock(java.sql.ResultSetMetaData.class);
+            when(metadata.getColumnCount()).thenReturn(HISTORY_COLUMNS.size());
+            when(metadata.getColumnName(anyInt())).thenAnswer(call -> HISTORY_COLUMNS.get(call.<Integer>getArgument(0) - 1));
+            when(rows.getMetaData()).thenReturn(metadata);
+            when(rows.next()).thenAnswer(ignored -> cursor.incrementAndGet() < matching.size());
+            when(rows.getInt(anyInt())).thenAnswer(call -> {
+                var row = matching.get(cursor.get());
+                return switch (HISTORY_COLUMNS.get(call.<Integer>getArgument(0) - 1)) {
+                    case "installed_rank" -> row.rank();
+                    case "checksum" -> row.checksum()
+                            + ("LIBRARY_VALIDATE".equals(scenario) && snapshotReads.get() == 3 ? 1 : 0);
+                    case "execution_time" -> row.executionTime();
+                    default -> throw new SQLException(diagnostic);
+                };
+            });
+            when(rows.getString(anyInt())).thenAnswer(call -> {
+                var row = matching.get(cursor.get());
+                return switch (HISTORY_COLUMNS.get(call.<Integer>getArgument(0) - 1)) {
+                    case "version" -> row.version();
+                    case "description" -> row.description();
+                    case "type" -> row.type();
+                    case "script" -> row.script();
+                    case "installed_by" -> row.installedBy();
+                    case "installed_on" -> row.installedOn();
+                    default -> throw new SQLException(diagnostic);
+                };
+            });
+            when(rows.getBoolean(10)).thenAnswer(ignored -> matching.get(cursor.get()).success());
+            when(rows.getTimestamp(8)).thenAnswer(ignored ->
+                    java.sql.Timestamp.valueOf(matching.get(cursor.get()).installedOn()));
+            return rows;
         }
 
         private static ResultSet inspection(boolean autoCommit, boolean foreignKeys) throws SQLException {

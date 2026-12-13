@@ -57,25 +57,104 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
     private final boolean c05Migration;
     private final Set<MigrationLoan> migrationLoans = ConcurrentHashMap.newKeySet();
 
+    enum C05Phase { PREPARATION, PHYSICAL_CONNECT, PHYSICAL_INITIALIZE, PHYSICAL_JDBC, LOAN, LOAN_JDBC,
+        HEALTH, RETURN, FLYWAY, ENTRY, SHUTDOWN }
+    enum C05Kind { CONTROL, DRIVER_SQL, DRIVER_RUNTIME, LIBRARY_INTERNAL }
+    enum C05Jdbc {
+        CONNECT, GET_CONNECTION, METADATA, IS_VALID, CLOSE, ABORT, IS_CLOSED, CREATE_STATEMENT, PREPARE_STATEMENT,
+        EXECUTE, EXECUTE_QUERY, EXECUTE_UPDATE, EXECUTE_BATCH, GET_RESULT_SET, GET_MORE_RESULTS, GET_UPDATE_COUNT,
+        GET_WARNINGS, RESULT_NEXT, RESULT_READ, BIND, AUTOCOMMIT, COMMIT, ROLLBACK, SET_CATALOG,
+        SET_QUERY_TIMEOUT, SESSION_STATE, SESSION_CHANGE, OTHER
+    }
+    enum C05Sql { NONE, SESSION_CHECK, SCHEMA_METADATA, HISTORY_READ, HISTORY_CREATE, HISTORY_INDEX, HISTORY_WRITE,
+        HISTORY_LOCK, NAMED_LOCK_ACQUIRE, NAMED_LOCK_RELEASE, WSREP_CHECK, DDL, OTHER }
+    enum C05Reason {
+        NULL_CONNECTION, SOURCE_REJECTED, SOURCE_UNHEALTHY, DRIVER_EXCEPTION, CALLBACK_FAILED,
+        LOAN_CLOSED, SOURCE_CLOSED, TRANSACTION_ENDED, TRANSACTION_UNRESOLVED, TRANSACTION_STATE,
+        RETURN_STATE, RETURN_OPEN, CATALOG, ROLLBACK, SESSION_CHANGE, QUERY_TIMEOUT, LOCK_CALL, LOCK_PARAMETER,
+        LOCK_RESULT, LOCK_RESULT_CLOSED, CALLABLE, UNSUPPORTED_VALUE, WARNING_VALUE, CLEANUP_FAILED,
+        WSREP_ON, WSREP_VALUE, WSREP_RESULT
+    }
+
+    record C05Failure(C05Phase phase, C05Kind kind, C05Jdbc jdbc, C05Sql sql, Enum<?> reason,
+            String state, Integer vendor) {
+        String code() {
+            return "C05_FIRST phase=" + phase.name() + " kind=" + kind.name() + " jdbc=" + jdbc.name()
+                    + " sql=" + sql.name() + " reason=" + reason.name()
+                    + (reason == C05Reason.WARNING_VALUE ? " value=SQL_WARNING"
+                            : reason == C05Reason.UNSUPPORTED_VALUE ? " value=UNSUPPORTED" : "")
+                    + (state == null ? "" : " state=" + state)
+                    + (vendor == null ? "" : " vendor=" + vendor);
+        }
+    }
+
+    private static final class MigrationRejected extends SQLException {
+        private final C05Reason reason;
+
+        MigrationRejected(C05Reason reason) {
+            super("C05_MIGRATION_CONTROL");
+            this.reason = reason;
+        }
+    }
+
     static final class Stop {
         enum Admission { CONNECT, HANDOFF, OTHER }
         private String reason;
         private boolean retiring;
+        private boolean releaseFailure;
+        private C05Failure firstMigrationFailure;
         private int pending;
         private final Consumer<Admission> onAdmission;
 
         Stop() { this(null); }
         Stop(Consumer<Admission> onAdmission) { this.onAdmission = onAdmission; }
 
-        void physicalCloseFailed(Throwable failure) {
+        synchronized void physicalCloseFailed(Throwable failure) {
             String phase = failure instanceof DatabaseSessionValidator.Rejected
                     ? failure.getMessage() : "INSPECTION_FAILED";
+            releaseFailure = true;
             stop("DATABASE_PHYSICAL_CLOSE_FAILED:" + phase);
         }
 
-        void releaseFailed() { stop("DATABASE_CONNECTION_RELEASE_FAILED"); }
-        void migrationFailed() { stop("C05_MIGRATION_STOPPED"); }
+        synchronized void releaseFailed() {
+            releaseFailure = true;
+            stop("DATABASE_CONNECTION_RELEASE_FAILED");
+        }
+        synchronized boolean releaseFailure() { return releaseFailure; }
+        void migrationFailed() {
+            migrationFailed(C05Phase.HEALTH, C05Kind.CONTROL, C05Jdbc.OTHER, C05Sql.NONE, C05Reason.SOURCE_UNHEALTHY);
+        }
+        synchronized void migrationFailed(C05Phase phase, C05Kind kind, C05Jdbc jdbc, C05Sql sql, Enum<?> detail) {
+            migrationFailed(new C05Failure(phase, kind, jdbc, sql, detail, null, null));
+        }
+
+        void migrationFailure(C05Phase phase, C05Jdbc jdbc, C05Sql sql, Throwable failure) {
+            if (failure instanceof DatabaseSessionValidator.Rejected rejected) {
+                var attempted = rejected.jdbc() == null ? jdbc : rejected.jdbc();
+                migrationFailed(new C05Failure(phase, rejected.jdbcKind(), attempted, C05Sql.SESSION_CHECK, rejected.reason(),
+                        rejected.sqlState(), rejected.vendorCode()));
+            } else if (failure instanceof MigrationRejected rejected) {
+                migrationFailed(phase, C05Kind.CONTROL, jdbc, sql, rejected.reason);
+            } else if (failure instanceof SQLException exception) {
+                migrationFailed(new C05Failure(phase, C05Kind.DRIVER_SQL, jdbc, sql, C05Reason.DRIVER_EXCEPTION,
+                        diagnosticState(exception), diagnosticVendor(exception)));
+            } else {
+                migrationFailed(phase, C05Kind.DRIVER_RUNTIME, jdbc, sql, C05Reason.DRIVER_EXCEPTION);
+            }
+        }
+
+        private synchronized void migrationFailed(C05Failure failure) {
+            noteMigrationFailure(failure);
+            stop("C05_MIGRATION_STOPPED");
+        }
+
+        synchronized void noteMigrationFailure(C05Failure failure) {
+            if (firstMigrationFailure == null) firstMigrationFailure = failure;
+        }
+
+        synchronized C05Failure firstMigrationFailure() { return firstMigrationFailure; }
         synchronized void retireMigration() { retiring = true; }
+        synchronized boolean retiring() { return retiring; }
         void beginMigrationJdbc() throws SQLException {
             try (var permit = admit()) {
                 permit.delegateMigration();
@@ -176,6 +255,20 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
     }
 
     @Override
+    public int getLoginTimeout() throws SQLException {
+        // Hikari also uses this value to wait for its add-connection executor during shutdown.
+        return c05Migration && !protectLoan ? DatabaseConnectionFactory.CONNECT_TIMEOUT_SECONDS
+                : super.getLoginTimeout();
+    }
+
+    @Override
+    public void setLoginTimeout(int seconds) throws SQLException {
+        // The driver property is already fixed. Acknowledge only that same timeout.
+        if (c05Migration && !protectLoan && seconds == DatabaseConnectionFactory.CONNECT_TIMEOUT_SECONDS) return;
+        super.setLoginTimeout(seconds);
+    }
+
+    @Override
     public Connection getConnection() throws SQLException {
         Connection connection = acquire();
         if (operations != null) {
@@ -204,8 +297,10 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
         }
         stop.requireRunning();
         Connection connection = null;
+        boolean opening = true;
         try {
             connection = open.get();
+            opening = false;
             stop.requireRunning();
             try (var inspection = stop.admit()) {
                 var validator = new DatabaseSessionValidator();
@@ -227,7 +322,16 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                 return connection;
             }
         } catch (SQLException | RuntimeException failure) {
-            if (c05Migration) stop.migrationFailed();
+            if (c05Migration) {
+                var phase = protectLoan ? C05Phase.LOAN : C05Phase.PHYSICAL_INITIALIZE;
+                if (failure instanceof DatabaseSessionValidator.Rejected) {
+                    stop.migrationFailure(phase, C05Jdbc.GET_CONNECTION, C05Sql.SESSION_CHECK, failure);
+                } else {
+                    var kind = protectLoan && opening ? C05Kind.LIBRARY_INTERNAL : C05Kind.CONTROL;
+                    stop.migrationFailed(phase, kind, C05Jdbc.GET_CONNECTION, C05Sql.NONE,
+                            C05Reason.SOURCE_REJECTED);
+                }
+            }
             if (connection != null) {
                 release(connection);
             }
@@ -244,8 +348,22 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
     }
 
     void stopMigration() {
-        if (c05Migration) stop.migrationFailed();
+        if (c05Migration) stop.migrationFailed(C05Phase.ENTRY, C05Kind.CONTROL, C05Jdbc.OTHER,
+                C05Sql.NONE, C05Reason.CALLBACK_FAILED);
     }
+
+    void stopAfterLibraryFailure() {
+        if (c05Migration) stop.migrationFailed(C05Phase.FLYWAY, C05Kind.LIBRARY_INTERNAL, C05Jdbc.OTHER,
+                C05Sql.NONE, C05Reason.CALLBACK_FAILED);
+    }
+
+    void rejectInitialLoan() {
+        stop.migrationFailed(C05Phase.LOAN, C05Kind.CONTROL, C05Jdbc.IS_CLOSED, C05Sql.NONE, C05Reason.SOURCE_REJECTED);
+    }
+
+    C05Failure firstMigrationFailure() { return stop.firstMigrationFailure(); }
+
+    boolean migrationCleanupFailed() { return stop.releaseFailure(); }
 
     /** Boundary presented only to Hikari. The raw driver connection remains tracked by the factory. */
     static Connection migrationPhysicalGuard(Connection connection, Stop stop) {
@@ -263,10 +381,14 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                     try {
                         return method.invoke(connection, args);
                     } catch (InvocationTargetException failure) {
-                        if ("close".equals(name) || "abort".equals(name) || "isClosed".equals(name)) {
+                        var jdbc = c05Jdbc(name);
+                        boolean closing = "close".equals(name) || "abort".equals(name) || "isClosed".equals(name);
+                        var phase = stop.retiring() ? C05Phase.SHUTDOWN
+                                : closing ? C05Phase.RETURN : C05Phase.PHYSICAL_JDBC;
+                        stop.migrationFailure(phase,
+                                jdbc, C05Sql.NONE, failure.getCause());
+                        if (closing) {
                             stop.releaseFailed();
-                        } else {
-                            stop.migrationFailed();
                         }
                         throw new SQLException("C05_MIGRATION_PHYSICAL_JDBC");
                     }
@@ -605,12 +727,84 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
     }
 
     private static final String C05_SCHEMA = "jobridge_attendance_test";
+    private static final String FLYWAY_WSREP_CHECK = "SELECT @@GLOBAL.WSREP_ON";
+    private static final String C05_WSREP_LOOKUP = """
+            SELECT CASE
+                WHEN COUNT(*) = 0 THEN 0
+                WHEN COUNT(*) = 1 AND MIN(CAST(VARIABLE_VALUE AS BINARY)) = 'OFF' THEN 1
+                WHEN COUNT(*) = 1 AND MIN(CAST(VARIABLE_VALUE AS BINARY)) = 'ON' THEN 2
+                ELSE 3
+            END
+            FROM information_schema.GLOBAL_VARIABLES
+            WHERE VARIABLE_NAME = 'WSREP_ON'
+            """;
     private static final String ACQUIRE_LOCK = "SELECT GET_LOCK(?,10)";
     private static final String LOCK_NAME = "Flyway-(?:0|-?[1-9][0-9]{0,9})";
     private static final Pattern RELEASE_LOCK = Pattern.compile("SELECT RELEASE_LOCK\\('(" + LOCK_NAME + ")'\\)");
     private static final Pattern NAMED_LOCK = Pattern.compile(LOCK_NAME);
 
     private enum MigrationState { AUTOCOMMIT, TRANSACTION, ENDED }
+
+    private static C05Jdbc c05Jdbc(String name) {
+        return switch (name) {
+            case "getMetaData", "getTables" -> C05Jdbc.METADATA;
+            case "isValid" -> C05Jdbc.IS_VALID;
+            case "close", "free" -> C05Jdbc.CLOSE;
+            case "abort" -> C05Jdbc.ABORT;
+            case "isClosed" -> C05Jdbc.IS_CLOSED;
+            case "createStatement" -> C05Jdbc.CREATE_STATEMENT;
+            case "prepareStatement", "prepareCall" -> C05Jdbc.PREPARE_STATEMENT;
+            case "execute" -> C05Jdbc.EXECUTE;
+            case "executeQuery" -> C05Jdbc.EXECUTE_QUERY;
+            case "executeUpdate", "executeLargeUpdate" -> C05Jdbc.EXECUTE_UPDATE;
+            case "executeBatch", "executeLargeBatch" -> C05Jdbc.EXECUTE_BATCH;
+            case "getResultSet" -> C05Jdbc.GET_RESULT_SET;
+            case "getMoreResults" -> C05Jdbc.GET_MORE_RESULTS;
+            case "getUpdateCount", "getLargeUpdateCount" -> C05Jdbc.GET_UPDATE_COUNT;
+            case "getWarnings" -> C05Jdbc.GET_WARNINGS;
+            case "next" -> C05Jdbc.RESULT_NEXT;
+            case "getInt", "getLong", "getObject", "getString", "getBoolean", "getTimestamp", "wasNull" ->
+                    C05Jdbc.RESULT_READ;
+            case "setString", "setInt", "setLong", "setBoolean", "setObject", "setNull", "clearParameters" -> C05Jdbc.BIND;
+            case "getAutoCommit", "setAutoCommit" -> C05Jdbc.AUTOCOMMIT;
+            case "commit" -> C05Jdbc.COMMIT;
+            case "rollback" -> C05Jdbc.ROLLBACK;
+            case "setCatalog" -> C05Jdbc.SET_CATALOG;
+            case "setQueryTimeout" -> C05Jdbc.SET_QUERY_TIMEOUT;
+            case "getTransactionIsolation", "getNetworkTimeout", "isReadOnly" -> C05Jdbc.SESSION_STATE;
+            case "setSchema", "setTransactionIsolation", "setNetworkTimeout", "unwrap" -> C05Jdbc.SESSION_CHANGE;
+            default -> C05Jdbc.OTHER;
+        };
+    }
+
+    private static final Pattern C05_SQL_PREFIX = Pattern.compile("\\A(?:\\s*--[^\\r\\n]*\\R)*\\s*");
+
+    private static C05Sql c05Sql(String text) {
+        if (text == null) return C05Sql.NONE;
+        if (ACQUIRE_LOCK.equals(text)) return C05Sql.NAMED_LOCK_ACQUIRE;
+        if (RELEASE_LOCK.matcher(text).matches()) return C05Sql.NAMED_LOCK_RELEASE;
+        String sql = C05_SQL_PREFIX.matcher(text).replaceFirst("").toUpperCase(java.util.Locale.ROOT);
+        if (sql.contains("FLYWAY_SCHEMA_HISTORY")) {
+            if (sql.startsWith("CREATE INDEX ") || sql.startsWith("CREATE UNIQUE INDEX ")) return C05Sql.HISTORY_INDEX;
+            if (sql.startsWith("CREATE ")) return C05Sql.HISTORY_CREATE;
+            if (sql.startsWith("INSERT ")) return C05Sql.HISTORY_WRITE;
+            if (sql.startsWith("SELECT ")) {
+                return sql.endsWith("FOR UPDATE") ? C05Sql.HISTORY_LOCK : C05Sql.HISTORY_READ;
+            }
+        }
+        if (sql.contains("INFORMATION_SCHEMA.")) return C05Sql.SCHEMA_METADATA;
+        if (sql.startsWith("CREATE ") || sql.startsWith("ALTER ") || sql.startsWith("DROP ")) return C05Sql.DDL;
+        if (sql.startsWith("SET ") || sql.startsWith("SELECT @@") || sql.startsWith("SELECT DATABASE()")
+                || sql.startsWith("SELECT VERSION()")) return C05Sql.SESSION_CHECK;
+        return C05Sql.OTHER;
+    }
+
+    // This context contains only a classification, including when a later JDBC accessor fails.
+    private static final class C05Statement {
+        private C05Sql sql;
+
+        C05Statement(C05Sql sql) { this.sql = sql; }
+    }
 
     private final class MigrationLoan {
         private final Connection connection;
@@ -622,7 +816,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
         MigrationLoan(Connection connection) { this.connection = connection; }
 
         void check() throws SQLException {
-            if (state == MigrationState.ENDED) throw new SQLException("C05_TRANSACTION_ENDED");
+            if (state == MigrationState.ENDED) throw new MigrationRejected(C05Reason.TRANSACTION_ENDED);
             new DatabaseSessionValidator().validateMigrationLoan(connection, expected,
                     state == MigrationState.AUTOCOMMIT, stop::beginMigrationJdbc);
         }
@@ -634,11 +828,11 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                 return;
             }
             // Only an explicit commit/rollback can authorize the transition back to auto-commit.
-            if (desired && state != MigrationState.ENDED) throw new SQLException("C05_TRANSACTION_UNRESOLVED");
+            if (desired && state != MigrationState.ENDED) throw new MigrationRejected(C05Reason.TRANSACTION_UNRESOLVED);
             if (!desired) check();
             else {
                 stop.beginMigrationJdbc();
-                if (connection.getAutoCommit()) throw new SQLException("C05_TRANSACTION_STATE");
+                if (connection.getAutoCommit()) throw new MigrationRejected(C05Reason.TRANSACTION_STATE);
             }
             try (var mutation = stop.admit()) {
                 mutation.delegateMigration();
@@ -649,7 +843,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
         }
 
         void finishTransaction(boolean commit) throws SQLException {
-            if (state != MigrationState.TRANSACTION) throw new SQLException("C05_TRANSACTION_STATE");
+            if (state != MigrationState.TRANSACTION) throw new MigrationRejected(C05Reason.TRANSACTION_STATE);
             if (commit) {
                 check();
                 try (var mutation = stop.admit()) {
@@ -672,15 +866,15 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                 }
                 try {
                     if (state != MigrationState.AUTOCOMMIT || !locks.isEmpty() || unreadLocks != 0) {
-                        throw new SQLException("C05_MIGRATION_RETURN_STATE");
+                        throw new MigrationRejected(C05Reason.RETURN_STATE);
                     }
                     check();
                     stop.beginMigrationJdbc();
                     connection.close();
-                    if (!connection.isClosed()) throw new SQLException("C05_MIGRATION_RETURN_OPEN");
+                    if (!connection.isClosed()) throw new MigrationRejected(C05Reason.RETURN_OPEN);
                     if (stop.stopped()) throw stop.rejection();
                 } catch (SQLException | RuntimeException failure) {
-                    stop.migrationFailed();
+                    stop.migrationFailure(C05Phase.RETURN, C05Jdbc.CLOSE, C05Sql.NONE, failure);
                     release(connection);
                     throw new SQLException("C05_MIGRATION_RETURN_FAILED");
                 }
@@ -692,7 +886,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
 
     private static void requireLockResult(ResultSet row) throws SQLException {
         if (row == null || row.getInt(1) != 1 || row.wasNull()) {
-            throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+            throw new MigrationRejected(C05Reason.LOCK_RESULT);
         }
     }
 
@@ -730,11 +924,27 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
         }
     }
 
-    private <T> T migrationGuard(Class<T> type, T jdbc, MigrationLoan loan, NamedLock lock) {
-        return migrationGuard(type, jdbc, loan, lock, null);
+    private boolean readWsrepResult(ResultSet rows, Object column) throws SQLException {
+        if (!Integer.valueOf(1).equals(column)) throw new MigrationRejected(C05Reason.WSREP_RESULT);
+        // Flyway has already advanced to the single aggregate row.
+        int state = rows.getInt(1);
+        stop.beginMigrationJdbc();
+        if (rows.wasNull()) throw new MigrationRejected(C05Reason.WSREP_RESULT);
+        stop.beginMigrationJdbc();
+        if (rows.next()) throw new MigrationRejected(C05Reason.WSREP_RESULT);
+        return switch (state) {
+            case 0, 1 -> false; // Confirmed absent and explicitly OFF, respectively.
+            case 2 -> throw new MigrationRejected(C05Reason.WSREP_ON);
+            default -> throw new MigrationRejected(C05Reason.WSREP_VALUE);
+        };
     }
 
-    private <T> T migrationGuard(Class<T> type, T jdbc, MigrationLoan loan, NamedLock lock, LockResult lockResult) {
+    private <T> T migrationGuard(Class<T> type, T jdbc, MigrationLoan loan, NamedLock lock) {
+        return migrationGuard(type, jdbc, loan, lock, null, new C05Statement(C05Sql.NONE));
+    }
+
+    private <T> T migrationGuard(Class<T> type, T jdbc, MigrationLoan loan, NamedLock lock, LockResult lockResult,
+            C05Statement context) {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
             String name = method.getName();
             if (method.getDeclaringClass() == Object.class) {
@@ -746,6 +956,19 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
             }
             synchronized (loan) {
                 boolean connection = jdbc instanceof Connection;
+                var operation = c05Jdbc(name);
+                var sql = context.sql;
+                if (jdbc instanceof DatabaseMetaData && "getTables".equals(name)) sql = C05Sql.SCHEMA_METADATA;
+                if (operation == C05Jdbc.PREPARE_STATEMENT || operation == C05Jdbc.EXECUTE
+                        || operation == C05Jdbc.EXECUTE_QUERY || operation == C05Jdbc.EXECUTE_UPDATE) {
+                    if (args != null && args.length > 0 && args[0] instanceof String text) {
+                        sql = c05Sql(text);
+                        if (jdbc instanceof Statement) context.sql = sql;
+                    }
+                }
+                boolean wsrepLookup = connection && "prepareStatement".equals(name) && args.length == 1
+                        && FLYWAY_WSREP_CHECK.equals(args[0]);
+                if (wsrepLookup) sql = C05Sql.WSREP_CHECK;
                 if ("close".equals(name) && connection) {
                     loan.closeLoan();
                     return null;
@@ -754,28 +977,32 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                     try {
                         return loan.returned || loan.connection.isClosed();
                     } catch (SQLException | RuntimeException failure) {
-                        stop.migrationFailed();
+                        stop.migrationFailure(C05Phase.LOAN_JDBC, operation, sql, failure);
                         throw new SQLException("C05_MIGRATION_LOAN_STATE");
                     }
                 }
                 if ("isWrapperFor".equals(name)) return false;
                 boolean cleanup = "close".equals(name) || "free".equals(name)
                         || (connection && "rollback".equals(name) && method.getParameterCount() == 0);
-                if (loan.returned && !cleanup) throw new SQLException("C05_MIGRATION_LOAN_CLOSED");
-                if (closed.get() && !cleanup) throw new SQLException("C05_MIGRATION_SOURCE_CLOSED");
+                if (!cleanup && (loan.returned || closed.get())) {
+                    var reason = loan.returned ? C05Reason.LOAN_CLOSED : C05Reason.SOURCE_CLOSED;
+                    stop.noteMigrationFailure(new C05Failure(C05Phase.LOAN_JDBC, C05Kind.CONTROL,
+                            operation, sql, reason, null, null));
+                    throw new MigrationRejected(reason);
+                }
                 try (var permit = cleanup ? null : stop.admit()) {
                     if (permit != null) {
                         if (loan.state == MigrationState.ENDED && !(connection
                                 && ("getAutoCommit".equals(name)
                                     || ("setAutoCommit".equals(name) && Boolean.TRUE.equals(args[0]))))) {
-                            throw new SQLException("C05_TRANSACTION_ENDED");
+                            throw new MigrationRejected(C05Reason.TRANSACTION_ENDED);
                         }
                         permit.delegateMigration();
                     }
                     switch (name) {
                         case "setCatalog":
                             if (!C05_SCHEMA.equals(args[0]) || !C05_SCHEMA.equals(expected.schema())) {
-                                throw new SQLException("C05_MIGRATION_CATALOG");
+                                throw new MigrationRejected(C05Reason.CATALOG);
                             }
                             loan.check();
                             return null;
@@ -785,7 +1012,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                         case "getAutoCommit":
                             boolean actual = loan.connection.getAutoCommit();
                             if (actual != (loan.state == MigrationState.AUTOCOMMIT)) {
-                                throw new SQLException("C05_TRANSACTION_STATE");
+                                throw new MigrationRejected(C05Reason.TRANSACTION_STATE);
                             }
                             return actual;
                         case "commit":
@@ -793,15 +1020,15 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                             return null;
                         case "rollback":
                             if (method.getParameterCount() != 0 || loan.returned) {
-                                throw new SQLException("C05_MIGRATION_ROLLBACK");
+                                throw new MigrationRejected(C05Reason.ROLLBACK);
                             }
                             loan.finishTransaction(false);
                             return null;
                         case "unwrap", "abort", "setSchema", "setTransactionIsolation", "setNetworkTimeout":
-                            throw new SQLFeatureNotSupportedException("DATABASE_SESSION_CHANGE_REJECTED");
+                            throw new MigrationRejected(C05Reason.SESSION_CHANGE);
                         case "setQueryTimeout":
                             if ((int) args[0] <= 0 || (int) args[0] > 5) {
-                                throw new SQLFeatureNotSupportedException("DATABASE_QUERY_TIMEOUT_REJECTED");
+                                throw new MigrationRejected(C05Reason.QUERY_TIMEOUT);
                             }
                             break;
                         default:
@@ -812,59 +1039,79 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                                 || !name.equals(lock.acquisition ? "executeQuery" : "execute")
                                 || !validLockName(lock.target) || lock.result != null
                                 || (!lock.acquisition && !loan.locks.containsKey(lock.target)))) {
-                            throw new SQLException("C05_MIGRATION_LOCK_CALL");
+                            throw new MigrationRejected(C05Reason.LOCK_CALL);
                         }
                         if (lock.acquisition && "setString".equals(name)
                                 && (!Integer.valueOf(1).equals(args[0]) || !validLockName(args[1]) || lock.result != null)) {
-                            throw new SQLException("C05_MIGRATION_LOCK_PARAMETER");
+                            throw new MigrationRejected(C05Reason.LOCK_PARAMETER);
                         }
                         if ("clearParameters".equals(name)) {
-                            if (lock.result != null) throw new SQLException("C05_MIGRATION_LOCK_PARAMETER");
+                            if (lock.result != null) throw new MigrationRejected(C05Reason.LOCK_PARAMETER);
                             if (lock.acquisition) lock.target = null;
                         }
                         if (name.startsWith("set") && method.getDeclaringClass() == PreparedStatement.class
                                 && !(lock.acquisition && "setString".equals(name))) {
-                            throw new SQLException("C05_MIGRATION_LOCK_PARAMETER");
+                            throw new MigrationRejected(C05Reason.LOCK_PARAMETER);
                         }
                     }
                     if (lock != null && lock.acquisition && "close".equals(name) && lock.result != null
                             && (jdbc instanceof PreparedStatement || lock.result == lockResult)) {
-                        if (!lock.result.confirmed) stop.migrationFailed();
+                        if (!lock.result.confirmed) stop.migrationFailed(C05Phase.LOAN_JDBC, C05Kind.CONTROL,
+                                operation, sql, C05Reason.LOCK_RESULT);
                         lock.result = null;
                         loan.unreadLocks--;
                     }
                     if (lockResult != null && !"close".equals(name) && lock.result != lockResult) {
-                        throw new SQLException("C05_MIGRATION_LOCK_RESULT_CLOSED");
+                        throw new MigrationRejected(C05Reason.LOCK_RESULT_CLOSED);
                     }
-                    Object result = method.invoke(jdbc, args);
+                    if (sql == C05Sql.WSREP_CHECK && jdbc instanceof ResultSet rows && "getBoolean".equals(name)) {
+                        return readWsrepResult(rows, args[0]);
+                    }
+                    Object result = method.invoke(jdbc, wsrepLookup ? new Object[]{C05_WSREP_LOOKUP} : args);
+                    if (sql == C05Sql.WSREP_CHECK && jdbc instanceof ResultSet && "next".equals(name)
+                            && !Boolean.TRUE.equals(result)) {
+                        throw new MigrationRejected(C05Reason.WSREP_RESULT);
+                    }
                     if (connection && result instanceof Statement statement) {
                         try {
                             stop.beginMigrationJdbc();
                             statement.setQueryTimeout(5);
                         } catch (SQLException | RuntimeException failure) {
-                            statement.close();
+                            stop.migrationFailure(C05Phase.LOAN_JDBC, C05Jdbc.SET_QUERY_TIMEOUT, sql, failure);
+                            try {
+                                statement.close();
+                            } catch (SQLException | RuntimeException closeFailure) {
+                                stop.releaseFailed();
+                            }
                             throw failure;
                         }
                         String statementSql = "prepareStatement".equals(name) ? (String) args[0] : null;
                         if (statement instanceof CallableStatement) {
-                            statement.close();
-                            throw new SQLFeatureNotSupportedException("C05_MIGRATION_CALLABLE");
+                            stop.noteMigrationFailure(new C05Failure(C05Phase.LOAN_JDBC, C05Kind.CONTROL,
+                                    operation, sql, C05Reason.CALLABLE, null, null));
+                            try {
+                                statement.close();
+                            } catch (SQLException | RuntimeException failure) {
+                                stop.releaseFailed();
+                            }
+                            throw new MigrationRejected(C05Reason.CALLABLE);
                         }
                         if (statement instanceof PreparedStatement prepared) {
-                            return migrationGuard(PreparedStatement.class, prepared, loan, namedLock(statementSql));
+                            return migrationGuard(PreparedStatement.class, prepared, loan, namedLock(statementSql), null,
+                                    new C05Statement(sql));
                         }
                         return migrationGuard(Statement.class, statement, loan, null);
                     }
                     if (lock != null && lock.acquisition) {
                         if (jdbc instanceof PreparedStatement && "setString".equals(name)) lock.target = (String) args[1];
                         if (jdbc instanceof PreparedStatement && "executeQuery".equals(name)) {
-                            if (!(result instanceof ResultSet)) throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+                            if (!(result instanceof ResultSet)) throw new MigrationRejected(C05Reason.LOCK_RESULT);
                             lock.result = new LockResult();
                             loan.unreadLocks++;
                         }
                         if (jdbc instanceof ResultSet && "next".equals(name)) {
                             if (lockResult == null || lockResult.onRow || !Boolean.TRUE.equals(result)) {
-                                throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+                                throw new MigrationRejected(C05Reason.LOCK_RESULT);
                             }
                             lockResult.onRow = true;
                         }
@@ -872,7 +1119,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                             stop.beginMigrationJdbc();
                             if (lockResult == null || !lockResult.onRow || !Integer.valueOf(1).equals(args[0])
                                     || !Integer.valueOf(1).equals(result) || row.wasNull()) {
-                                throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+                                throw new MigrationRejected(C05Reason.LOCK_RESULT);
                             }
                             if (!lockResult.confirmed) {
                                 loan.locks.merge(lock.target, 1, Integer::sum);
@@ -882,39 +1129,41 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                     }
                     if (lock != null && !lock.acquisition && "execute".equals(name)) {
                         if (!Boolean.TRUE.equals(result)) {
-                            throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+                            throw new MigrationRejected(C05Reason.LOCK_RESULT);
                         }
                         stop.beginMigrationJdbc();
                         try (ResultSet row = ((PreparedStatement) jdbc).getResultSet()) {
                             stop.beginMigrationJdbc();
-                            if (row == null || !row.next()) throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+                            if (row == null || !row.next()) throw new MigrationRejected(C05Reason.LOCK_RESULT);
                             stop.beginMigrationJdbc();
                             requireLockResult(row);
                             stop.beginMigrationJdbc();
-                            if (row.next()) throw new SQLException("C05_MIGRATION_LOCK_RESULT");
+                            if (row.next()) throw new MigrationRejected(C05Reason.LOCK_RESULT);
                         }
                         loan.locks.computeIfPresent(lock.target, (key, count) -> count == 1 ? null : count - 1);
                     }
                     return switch (result) {
                         case Connection ignored -> migrationGuard(Connection.class, loan.connection, loan, null);
                         case ResultSet value -> migrationGuard(ResultSet.class, value, loan, lock,
-                                lock == null ? null : lock.result);
-                        case ResultSetMetaData value -> migrationGuard(ResultSetMetaData.class, value, loan, null);
+                                lock == null ? null : lock.result, new C05Statement(sql));
+                        case ResultSetMetaData value -> migrationGuard(ResultSetMetaData.class, value, loan, null,
+                                null, new C05Statement(sql));
                         case DatabaseMetaData value -> migrationGuard(DatabaseMetaData.class, value, loan, null);
                         case Statement value -> migrationGuard(Statement.class, value, loan, null);
                         case null -> null;
-                        default -> safeValue(result);
+                        default -> safeMigrationValue(result);
                     };
                 } catch (InvocationTargetException failure) {
                     Throwable cause = failure.getCause();
-                    stop.migrationFailed();
+                    stop.migrationFailure(C05Phase.LOAN_JDBC, operation, sql, cause);
                     if (cause instanceof SQLException exception) {
-                        throw new SQLException("C05_MIGRATION_JDBC_FAILED", safeState(exception.getSQLState()),
-                                exception.getErrorCode());
+                        Integer code = diagnosticVendor(exception);
+                        throw new SQLException("C05_MIGRATION_JDBC_FAILED", diagnosticState(exception),
+                                code == null ? 0 : code);
                     }
                     throw new IllegalStateException("C05_MIGRATION_JDBC_FAILED");
                 } catch (SQLException | RuntimeException failure) {
-                    stop.migrationFailed();
+                    stop.migrationFailure(C05Phase.LOAN_JDBC, operation, sql, failure);
                     throw new SQLException("C05_MIGRATION_JDBC_FAILED");
                 }
             }
@@ -1012,6 +1261,31 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
 
     private static String safeState(String state) {
         return state != null && state.matches("[A-Z0-9]{5}") ? state : null;
+    }
+
+    static String diagnosticState(SQLException failure) {
+        try {
+            return safeState(failure.getSQLState());
+        } catch (RuntimeException rejected) {
+            return null;
+        }
+    }
+
+    static Integer diagnosticVendor(SQLException failure) {
+        try {
+            return failure.getErrorCode();
+        } catch (RuntimeException rejected) {
+            return null;
+        }
+    }
+
+    private static Object safeMigrationValue(Object value) throws MigrationRejected {
+        try {
+            return safeValue(value);
+        } catch (SQLFeatureNotSupportedException | RuntimeException rejected) {
+            throw new MigrationRejected(value instanceof java.sql.SQLWarning
+                    ? C05Reason.WARNING_VALUE : C05Reason.UNSUPPORTED_VALUE);
+        }
     }
 
     private static Object safeValue(Object value) throws SQLFeatureNotSupportedException {
@@ -1134,6 +1408,8 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
             evict.accept(connection);
         } catch (RuntimeException failure) {
             evictionFailed = true;
+            if (c05Migration) stop.migrationFailed(C05Phase.RETURN, C05Kind.LIBRARY_INTERNAL, C05Jdbc.CLOSE,
+                    C05Sql.NONE, C05Reason.CLEANUP_FAILED);
             stop.releaseFailed();
             try {
                 close();
@@ -1144,6 +1420,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
             try {
                 connection.close();
             } catch (SQLException | RuntimeException failure) {
+                if (c05Migration) stop.migrationFailure(C05Phase.RETURN, C05Jdbc.CLOSE, C05Sql.NONE, failure);
                 stop.releaseFailed();
                 try {
                     close();
@@ -1180,6 +1457,8 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
         }
         try {
             shutdown.run();
+        } catch (DatabaseConnectionFactory.C05SourceFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw new IllegalStateException("DATABASE_POOL_SHUTDOWN_FAILED");
         }

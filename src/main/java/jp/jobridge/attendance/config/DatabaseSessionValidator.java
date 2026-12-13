@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import jp.jobridge.attendance.config.ValidatingDataSource.C05Jdbc;
 
 /** 接続済みセッションの検証。C-02Aでは偽JDBC接続だけで使用する。 */
 final class DatabaseSessionValidator {
@@ -40,7 +41,30 @@ final class DatabaseSessionValidator {
     }
 
     static final class Rejected extends IllegalStateException {
-        Rejected(Reason reason) { super(reason.name()); }
+        private final Reason reason;
+        private final C05Jdbc jdbc;
+        private final ValidatingDataSource.C05Kind jdbcKind;
+        private final String sqlState;
+        private final Integer vendorCode;
+
+        Rejected(Reason reason) { this(reason, null, null); }
+
+        private Rejected(Reason reason, C05Jdbc jdbc, Throwable failure) {
+            super(reason.name());
+            this.reason = reason;
+            this.jdbc = jdbc;
+            jdbcKind = failure == null || failure instanceof Rejected ? ValidatingDataSource.C05Kind.CONTROL
+                    : failure instanceof SQLException ? ValidatingDataSource.C05Kind.DRIVER_SQL
+                    : ValidatingDataSource.C05Kind.DRIVER_RUNTIME;
+            sqlState = failure instanceof SQLException sql ? ValidatingDataSource.diagnosticState(sql) : null;
+            vendorCode = failure instanceof SQLException sql ? ValidatingDataSource.diagnosticVendor(sql) : null;
+        }
+
+        Reason reason() { return reason; }
+        C05Jdbc jdbc() { return jdbc; }
+        ValidatingDataSource.C05Kind jdbcKind() { return jdbcKind; }
+        String sqlState() { return sqlState; }
+        Integer vendorCode() { return vendorCode; }
     }
 
     private static void require(boolean condition, Reason reason) {
@@ -59,7 +83,7 @@ final class DatabaseSessionValidator {
     }
 
     void validate(Connection connection, Expected expected) {
-        inspect(connection, expected, true, true, () -> { });
+        inspect(connection, expected, true, true, () -> { }, false);
     }
 
     void validateMigrationLoan(Connection connection, Expected expected, boolean expectedAutoCommit) {
@@ -70,57 +94,76 @@ final class DatabaseSessionValidator {
     interface BeforeJdbc { void check() throws SQLException; }
 
     void validateMigrationLoan(Connection connection, Expected expected, boolean expectedAutoCommit, BeforeJdbc before) {
-        inspect(connection, expected, true, expectedAutoCommit, before);
+        inspect(connection, expected, true, expectedAutoCommit, before, true);
     }
 
     void initialize(Connection connection, Expected expected) {
-        initialize(connection, expected, () -> { });
+        initialize(connection, expected, () -> { }, false);
     }
 
     void initialize(Connection connection, Expected expected, BeforeJdbc before) {
-        inspect(connection, expected, false, true, before);
+        initialize(connection, expected, before, true);
+    }
+
+    private void initialize(Connection connection, Expected expected, BeforeJdbc before, boolean c05) {
+        inspect(connection, expected, false, true, before, c05);
         try {
             before.check();
         } catch (SQLException failure) {
             throw new Rejected(Reason.INITIALIZATION_FAILED);
         }
+        C05Jdbc jdbc = C05Jdbc.CREATE_STATEMENT;
         try (var statement = connection.createStatement()) {
+            jdbc = C05Jdbc.SET_QUERY_TIMEOUT;
             before.check();
             statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+            jdbc = C05Jdbc.EXECUTE_UPDATE;
             before.check();
             require(statement.executeUpdate(INITIALIZE_SQL) == 0, Reason.INITIALIZATION_FAILED);
+            jdbc = C05Jdbc.CLOSE;
         } catch (SQLException | RuntimeException failure) {
-            throw new Rejected(Reason.INITIALIZATION_FAILED);
+            throw c05 ? new Rejected(Reason.INITIALIZATION_FAILED, jdbc, failure)
+                    : new Rejected(Reason.INITIALIZATION_FAILED);
         }
-        inspect(connection, expected, true, true, before);
+        inspect(connection, expected, true, true, before, c05);
     }
 
     private void inspect(Connection connection, Expected expected, boolean checkSqlMode, boolean expectedAutoCommit,
-            BeforeJdbc before) {
+            BeforeJdbc before, boolean c05) {
         require(expected != null && hasText(expected.version()) && hasText(expected.schema())
                 && hasText(expected.account()) && hasText(expected.dataDirectory())
                 && SQL_MODES.equals(expected.sqlModes()), Reason.INVALID_EXPECTATION);
+        C05Jdbc jdbc = C05Jdbc.IS_CLOSED;
         try {
             before.check();
             require(connection != null && !connection.isClosed(), Reason.CONNECTION_STATE);
+            jdbc = C05Jdbc.IS_VALID;
             before.check();
             require(connection.isValid(1), Reason.CONNECTION_STATE);
+            jdbc = C05Jdbc.METADATA;
             before.check();
             require("MariaDB".equalsIgnoreCase(connection.getMetaData().getDatabaseProductName()),
                     Reason.DATABASE_PRODUCT);
             // 貸出前の境界でのみ検証する。業務tx中にautocommit=trueを要求しない。
+            jdbc = C05Jdbc.AUTOCOMMIT;
             before.check();
             require(connection.getAutoCommit() == expectedAutoCommit, Reason.AUTOCOMMIT);
+            jdbc = C05Jdbc.SESSION_STATE;
             before.check();
             require(connection.getTransactionIsolation() == Connection.TRANSACTION_REPEATABLE_READ, Reason.ISOLATION);
+            jdbc = C05Jdbc.CREATE_STATEMENT;
             before.check();
             try (var statement = connection.createStatement()) {
+                jdbc = C05Jdbc.SET_QUERY_TIMEOUT;
                 before.check();
                 statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+                jdbc = C05Jdbc.EXECUTE_QUERY;
                 before.check();
                 try (var rows = statement.executeQuery(INSPECT_SQL)) {
+                    jdbc = C05Jdbc.RESULT_NEXT;
                     before.check();
                     require(rows.next(), Reason.QUERY_RESULT);
+                    jdbc = C05Jdbc.RESULT_READ;
                     require(expected.version().equals(rows.getString(1)), Reason.SERVER_VERSION);
                     require("3307".equals(rows.getString(2)), Reason.PORT);
                     require(expected.schema().equals(rows.getString(3)), Reason.SCHEMA);
@@ -141,15 +184,18 @@ final class DatabaseSessionValidator {
                     require("2".equals(rows.getString(16)), Reason.LOCK_TIMEOUT);
                     require("1".equals(rows.getString(17)), Reason.FOREIGN_KEYS);
                     require("1".equals(rows.getString(18)), Reason.CHECK_CONSTRAINTS);
+                    jdbc = C05Jdbc.RESULT_NEXT;
                     before.check();
                     require(!rows.next(), Reason.QUERY_RESULT);
+                    jdbc = C05Jdbc.CLOSE;
                 }
             }
         } catch (Rejected exception) {
-            throw new Rejected(Reason.valueOf(exception.getMessage()));
+            throw c05 ? new Rejected(exception.reason, jdbc, null) : new Rejected(exception.reason);
         } catch (SQLException | RuntimeException exception) {
             // ドライバ例外の内容・原因・suppressedを外部へ伝播しない。
-            throw new Rejected(Reason.INSPECTION_FAILED);
+            throw c05 ? new Rejected(Reason.INSPECTION_FAILED, jdbc, exception)
+                    : new Rejected(Reason.INSPECTION_FAILED);
         }
     }
 }

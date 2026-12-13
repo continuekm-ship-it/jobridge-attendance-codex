@@ -18,6 +18,45 @@ class ValidatingDataSourceTests {
     private static final String RELEASE_LOCK = "SELECT RELEASE_LOCK('Flyway-123')";
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void c05RetainsReturnValueRejectionWithoutExposingDriverObjects(boolean malformedWarning) throws SQLException {
+        var f = new MigrationFixture();
+        var rows = mock(ResultSet.class);
+        String sql = "SELECT fixture_secret FROM fixture_table";
+        when(f.jdbc.statement.executeQuery(sql)).thenReturn(rows);
+        var inspected = new AtomicInteger();
+        var rawValue = new Object() {
+            @Override public String toString() {
+                inspected.incrementAndGet();
+                return "fixture_secret";
+            }
+        };
+        when(rows.getObject(1)).thenReturn(rawValue);
+        var warning = mock(java.sql.SQLWarning.class);
+        when(warning.getNextWarning()).thenThrow(new IllegalStateException("fixture_secret"));
+        when(f.jdbc.statement.getWarnings()).thenReturn(warning);
+
+        try (var source = f.source(); var loan = source.getConnection(); var statement = loan.createStatement();
+                var result = statement.executeQuery(sql)) {
+            var failure = malformedWarning
+                    ? assertThrows(SQLException.class, statement::getWarnings)
+                    : assertThrows(SQLException.class, () -> result.getObject(1));
+            assertNull(failure.getCause());
+            assertEquals(0, failure.getSuppressed().length);
+            var first = source.firstMigrationFailure();
+            String expected = malformedWarning
+                    ? "jdbc=GET_WARNINGS sql=OTHER reason=WARNING_VALUE value=SQL_WARNING"
+                    : "jdbc=RESULT_READ sql=OTHER reason=UNSUPPORTED_VALUE value=UNSUPPORTED";
+            assertEquals("C05_FIRST phase=LOAN_JDBC kind=CONTROL " + expected, first.code());
+            assertThrows(SQLException.class, () -> statement.executeUpdate(sql));
+            assertThrows(SQLException.class, source::getConnection);
+            assertSame(first, source.firstMigrationFailure());
+        }
+        verify(f.jdbc.statement, never()).executeUpdate(sql);
+        assertEquals(0, inspected.get());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void c05Comp02_05_09_10_11_12_fixedCatalogFollowsFlywayTransactionOrder(boolean commit) throws SQLException {
         var f = new MigrationFixture();

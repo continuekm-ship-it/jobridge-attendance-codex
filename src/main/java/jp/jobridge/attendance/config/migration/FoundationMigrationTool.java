@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -36,6 +37,26 @@ public final class FoundationMigrationTool {
         }
     }
 
+    private enum Stage {
+        C05_FLYWAY_SETUP, C05_T06_PRECHECK, C05_T06_MIGRATE, C05_T06_SNAPSHOT, C05_T07_APPROVAL,
+        C05_T07_SNAPSHOT, C05_T07_MIGRATE, C05_T07_VALIDATE
+    }
+
+    private static <T> T atStage(Stage stage, DataSource source, Supplier<T> operation) {
+        try {
+            return operation.get();
+        } catch (EntryRejected | C05MigrationVerification.Rejected failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            switch (stage) {
+                case C05_FLYWAY_SETUP, C05_T06_MIGRATE, C05_T07_MIGRATE, C05_T07_VALIDATE ->
+                    DatabaseConnectionFactory.stopC05AfterLibraryFailure(source);
+                default -> { }
+            }
+            throw new EntryRejected(stage.name());
+        }
+    }
+
     private static final String[] C05_ARGS = {"--c05-t06", "--target=test"};
     private static final String C05_ACCOUNT = "jobridge_test_migrator@localhost";
     private static final String T06_CONFIRMATION = "APPROVE C05 T06 BKP-C05-PRE";
@@ -54,8 +75,7 @@ public final class FoundationMigrationTool {
             @Override public String line(String prompt) { return console.readLine("%s", prompt); }
             @Override public char[] password() { return console.readPassword("%s", "Test migrator password: "); }
         };
-        EntryResult result = runEntry(args, terminal, FoundationMigrationTool::prepareEntry,
-                FoundationMigrationTool::runC05);
+        EntryResult result = runEntry(args, terminal, FoundationMigrationTool::prepareEntry);
         console.printf("C05 T06 PASS, migrationsExecuted=%d%n", result.firstApplied);
         if (result.secondApplied != null) {
             console.printf("C05 T07 PASS, migrationsExecuted=%d, validate=PASS%n", result.secondApplied);
@@ -80,9 +100,14 @@ public final class FoundationMigrationTool {
         EntryResult run(ServerExpectation expectation, char[] password, EntryPreparation preparation, Terminal terminal);
     }
 
+    static EntryResult runEntry(String[] args, Terminal terminal, Supplier<EntryPreparation> prepare) {
+        return runEntry(args, terminal, prepare, FoundationMigrationTool::runC05);
+    }
+
     static EntryResult runEntry(String[] args, Terminal terminal, Supplier<EntryPreparation> prepare,
             EntryOperation operation) {
         if (!Arrays.equals(args, C05_ARGS)) throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        if (!C05_ENTRY_VERIFIED) throw MigrationSafetyValidator.rejected("C05_ENTRY_VERIFICATION_PENDING");
         try {
             if (terminal == null || !terminal.isTerminal()) {
                 throw new EntryRejected("C05_CONSOLE_REQUIRED");
@@ -100,7 +125,14 @@ public final class FoundationMigrationTool {
                     + "Enter APPROVE C05 T06 BKP-C05-PRE: "))) {
                 throw new EntryRejected("C05_T06_NOT_APPROVED");
             }
-            EntryPreparation prepared = prepare.get();
+            EntryPreparation prepared;
+            try {
+                prepared = prepare.get();
+            } catch (EntryRejected | C05MigrationVerification.Rejected failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new EntryRejected("C05_ENTRY_PREPARATION");
+            }
             if (prepared == null) throw new EntryRejected("C05_ENTRY_PREPARATION");
             char[] password = terminal.password();
             if (password == null) throw new EntryRejected("C05_CREDENTIAL_REQUIRED");
@@ -112,9 +144,13 @@ public final class FoundationMigrationTool {
             } finally {
                 Arrays.fill(password, '\0');
             }
-        } catch (EntryRejected | C05MigrationVerification.Rejected failure) {
-            // Both types carry trusted diagnostics. Copy only the message, including after resource cleanup.
-            throw new IllegalStateException(failure.getMessage(), null);
+        } catch (EntryRejected | C05MigrationVerification.Rejected | DatabaseConnectionFactory.C05SourceFailure failure) {
+            // Copy only trusted codes. Resource cleanup may have added an independent failure.
+            boolean shutdownFailed = Arrays.stream(failure.getSuppressed())
+                    .anyMatch(item -> item instanceof DatabaseConnectionFactory.C05SourceFailure sourceFailure
+                            && sourceFailure.shutdownFailed());
+            String code = failure.getMessage() + (shutdownFailed ? " C05_SOURCE_SHUTDOWN" : "");
+            throw new IllegalStateException(code, null);
         } catch (RuntimeException failure) {
             // Messages from console implementations, drivers, Flyway and callbacks are not trusted.
             throw MigrationSafetyValidator.rejected("C05_ENTRY_STOPPED");
@@ -168,41 +204,83 @@ public final class FoundationMigrationTool {
         MigrationSafetyValidator.checkInput(Target.TEST, Target.TEST.url(), input.username, input.password);
         var request = new ConnectionRequest("test", Target.TEST.schema, input);
         EntryResult[] result = new EntryResult[1];
-        DatabaseConnectionFactory.withMigrationSource(request, source -> {
+        Consumer<DataSource> operation = source -> {
             try {
-                var flyway = createFlyway(Target.TEST, source, preparation.resources, true);
+                var flyway = atStage(Stage.C05_FLYWAY_SETUP, source,
+                        () -> createFlyway(Target.TEST, source, preparation.resources, true));
                 var verification = preparation.verification;
-                var run = verification.new Run(new C05MigrationVerification.Backend() {
-                    @Override public void requireEmpty() { verification.requireEmpty(source); }
+                class FlywayBackend implements C05MigrationVerification.Backend {
+                    private boolean t07;
+
+                    @Override public void requireEmpty() {
+                        atStage(Stage.C05_T06_PRECHECK, source, () -> {
+                            verification.requireEmpty(source);
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            return null;
+                        });
+                    }
                     @Override public int migrate() {
-                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
-                        var migration = flyway.migrate();
-                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
-                        if (!migration.success) throw new EntryRejected("C05_MIGRATION_FAILED");
-                        return migration.migrationsExecuted;
+                        var stage = t07 ? Stage.C05_T07_MIGRATE : Stage.C05_T06_MIGRATE;
+                        return atStage(stage, source, () -> {
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            var migration = flyway.migrate();
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            if (!migration.success) {
+                                DatabaseConnectionFactory.stopC05AfterLibraryFailure(source);
+                                throw new EntryRejected(stage.name());
+                            }
+                            return migration.migrationsExecuted;
+                        });
                     }
                     @Override public C05MigrationVerification.Snapshot snapshot() {
-                        var snapshot = verification.read(source);
-                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
-                        return snapshot;
+                        return atStage(t07 ? Stage.C05_T07_SNAPSHOT : Stage.C05_T06_SNAPSHOT, source, () -> {
+                            var snapshot = verification.read(source);
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            return snapshot;
+                        });
                     }
                     @Override public void validate() {
-                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
-                        flyway.validate();
-                        DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                        atStage(Stage.C05_T07_VALIDATE, source, () -> {
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            flyway.validate();
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            return null;
+                        });
                     }
-                });
+                }
+                var backend = new FlywayBackend();
+                var run = verification.new Run(backend);
                 int first = run.t06();
-                DatabaseConnectionFactory.requireC05MigrationHealthy(source);
-                String approval = terminal.line(
-                        "T06 checks passed. Enter APPROVE C05 T07 to run T07, or press Enter to finish: ");
-                Integer second = T07_CONFIRMATION.equals(approval) ? run.t07(true) : null;
+                String approval = atStage(Stage.C05_T07_APPROVAL, source, () -> {
+                    DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                    return terminal.line(
+                            "T06 checks passed. Enter APPROVE C05 T07 to run T07, or press Enter to finish: ");
+                });
+                backend.t07 = T07_CONFIRMATION.equals(approval);
+                Integer second = backend.t07 ? run.t07(true) : null;
                 result[0] = new EntryResult(first, second);
             } catch (RuntimeException failure) {
                 DatabaseConnectionFactory.stopC05Migration(source);
                 throw failure;
             }
-        });
+        };
+        var diagnostics = new DatabaseConnectionFactory.C05Diagnostics[1];
+        try {
+            DatabaseConnectionFactory.withMigrationSource(request, operation, captured -> diagnostics[0] = captured);
+        } catch (RuntimeException failure) {
+            boolean trusted = failure instanceof EntryRejected || failure instanceof C05MigrationVerification.Rejected
+                    || failure instanceof DatabaseConnectionFactory.C05SourceFailure;
+            String code = trusted ? failure.getMessage() : "C05_ENTRY_STOPPED";
+            var captured = diagnostics[0];
+            if (captured != null && captured.firstFailure() != null) {
+                code += " " + captured.firstFailure();
+            }
+            if (captured != null && captured.cleanupFailed()
+                    && !(failure instanceof DatabaseConnectionFactory.C05SourceFailure source && source.shutdownFailed())) {
+                code += " C05_SOURCE_SHUTDOWN";
+            }
+            throw new EntryRejected(code);
+        }
         return result[0];
     }
 

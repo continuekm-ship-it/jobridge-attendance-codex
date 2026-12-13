@@ -61,35 +61,59 @@ import org.junit.jupiter.api.BeforeEach;
  * rows retained for review. Physical deletion is prohibited. Concurrency evidence
  * needs independent physical connections and measured wait behavior in addition
  * to latch arrival. The limits are lock wait 2 s, synchronization and SQL 5 s,
- * future 15 s, and test 30 s for the transaction cases. After verified full
- * rollback, at most one retry may be considered for an approved infrastructure
- * case. Authentication failures and unknown transaction outcomes are excluded.
+ * future 15 s, and test 30 s for the transaction cases. C06 does not retry.
  */
 class FoundationDatabaseIT {
     private static final long NOW = 1764547200000L;
     private static final String DAY = "2026-01-15";
     private static final String JSON = "{\"schemaVersion\":1}";
+    private final C06DatabaseEntry.Session session;
+    private final String runId;
+    private final Set<String> keyCoverage = new HashSet<>();
+    private Map<String, String> c06Retained;
+    private static final Map<String, Set<Long>> C06_IDS = Map.of(
+            "users", Set.of(31L, 32L, 33L, 34L, 35L), "staff", Set.of(28L, 29L), "attendance", Set.of(34L));
+
+    FoundationDatabaseIT() {
+        this(null);
+    }
+
+    private FoundationDatabaseIT(C06DatabaseEntry.Session session) {
+        this.session = session;
+        this.runId = session == null ? null : session.runId();
+    }
+
+    static FoundationDatabaseIT scoped(C06DatabaseEntry.Session session) {
+        return new FoundationDatabaseIT(Objects.requireNonNull(session));
+    }
 
     @BeforeEach
     void requireApprovedEnvironment() {
-        // C-02A deliberately has no approved physical DB or DML permission.
-        // A Maven profile, system property or environment variable cannot unlock this.
+        // The standalone entry does not call the JUnit lifecycle or enable it.
         throw new IllegalStateException("IMP01C_DB_TEST_NOT_APPROVED");
     }
 
-    private static Connection openApprovedConnection() {
-        // C must implement fixed-policy validation before obtaining any connection.
-        // No DriverManager, DataSource, Spring context or credentials in C-02A.
-        throw new IllegalStateException("IMP01C_CONNECTION_NOT_APPROVED");
+    private Connection openApprovedConnection() throws SQLException {
+        if (session == null) throw new IllegalStateException("IMP01C_CONNECTION_NOT_APPROVED");
+        return session.open();
     }
 
     @FunctionalInterface
     interface Work { void run(Connection c) throws SQLException; }
 
-    private static void rollbackCase(Work work) throws SQLException {
+    private void requireC06Case() {
+        if (session != null && session.c07()) throw new IllegalStateException("C07_EXCLUDES_C06_CASE");
+    }
+
+    private void rollbackCase(Work work) throws SQLException {
+        requireC06Case();
         try (Connection c = openApprovedConnection()) {
             c.setAutoCommit(false);
             try { work.run(c); }
+            catch (SQLException | RuntimeException | AssertionError failure) {
+                session.stop(false);
+                throw failure;
+            }
             finally { c.rollback(); }
         }
     }
@@ -112,13 +136,9 @@ class FoundationDatabaseIT {
     private static String hash() { return token() + token(); }
 
     private static long insert(Connection c, String table, Map<String, Object> values) throws SQLException {
-        // Table and column identifiers come exclusively from fixed test literals.
-        if (!table.matches("[a-z_]+") || values.keySet().stream().anyMatch(k -> !k.matches("[a-z_]+"))) {
-            throw new IllegalArgumentException("Invalid test identifier");
-        }
-        String columns = String.join(",", values.keySet().stream().map(k -> "`" + k + "`").toList());
-        String markers = String.join(",", Collections.nCopies(values.size(), "?"));
-        try (PreparedStatement ps = c.prepareStatement("INSERT INTO `" + table + "` (" + columns + ") VALUES (" + markers + ")", Statement.RETURN_GENERATED_KEYS)) {
+        String sql = insertSql(table, List.copyOf(values.keySet()));
+        if (sql == null) throw new IllegalArgumentException("C06_INSERT_COLUMNS");
+        try (PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setQueryTimeout(5);
             int i = 1;
             for (Object value : values.values()) ps.setObject(i++, value);
@@ -232,16 +252,26 @@ class FoundationDatabaseIT {
         "fk_backup_history_executed_by_staff_id",
         "PRIMARY");
 
-    private static String observedConstraint(SQLException ex) {
+    static String observedConstraint(SQLException ex) {
+        if (ex instanceof C06DatabaseEntry.ExpectedSqlFailure known) return known.constraint();
         String message = Objects.toString(ex.getMessage(), "");
-        List<String> matches = CONSTRAINT_NAMES.stream().filter(name ->
-            java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])" +
-                java.util.regex.Pattern.quote(name) + "(?![A-Za-z0-9_])")
-                .matcher(message).find()).toList();
-        return matches.size() == 1 ? matches.get(0) : "UNCONFIRMED";
+        if (message.length() > 8_192) return "UNCONFIRMED";
+        message = message.replaceFirst("^\\(conn=[0-9]+\\) ", "");
+        String pattern = switch (ex.getErrorCode()) {
+            case 4025 -> "^CONSTRAINT ['`\"]([A-Za-z0-9_]+)['`\"] failed(?: |$)";
+            case 1451, 1452 -> ", CONSTRAINT ['`\"]([A-Za-z0-9_]+)['`\"] FOREIGN KEY ";
+            case 1062 -> " for key ['`\"]([A-Za-z0-9_.]+)['`\"]$";
+            default -> null;
+        };
+        if (pattern == null) return "UNCONFIRMED";
+        var found = java.util.regex.Pattern.compile(pattern).matcher(message);
+        if (!found.find()) return "UNCONFIRMED";
+        String name = found.group(1);
+        name = name.substring(name.lastIndexOf('.') + 1);
+        return !found.find() && CONSTRAINT_NAMES.contains(name) ? name : "UNCONFIRMED";
     }
 
-    private static boolean expectedState(int code, String state) {
+    static boolean expectedState(int code, String state) {
         return switch (code) {
             case 4025, 1451, 1452, 1062, 1048 -> "23000".equals(state);
             case 1406 -> "22001".equals(state);
@@ -251,13 +281,13 @@ class FoundationDatabaseIT {
         };
     }
 
-    private static String safeState(SQLException ex) {
+    static String safeState(SQLException ex) {
         String state = ex.getSQLState();
         return state != null && state.matches("[0-9A-Z]{5}") ? state : "UNCONFIRMED";
     }
 
     private static long countRows(Connection c, String table) throws SQLException {
-        if (!table.matches("[a-z_]+")) throw new IllegalArgumentException("Invalid test identifier");
+        if (!SNAPSHOT_SQL.containsKey(table)) throw new IllegalArgumentException("C06_COUNT_TABLE");
         return scalar(c, "SELECT COUNT(*) FROM `" + table + "`");
     }
 
@@ -277,7 +307,220 @@ class FoundationDatabaseIT {
         Map.entry("operation_logs", "SELECT `id`,`operated_at_epoch_ms`,`actor_type`,`actor_id`,`operation_type`,`target_type`,`target_id`,`result`,`reason_code`,`source_address`,`details` FROM `operation_logs` ORDER BY `id`"),
         Map.entry("settings", "SELECT `key`,`value`,`updated_by_staff_id`,`version`,`updated_at_epoch_ms` FROM `settings` ORDER BY `key`"),
         Map.entry("backup_history", "SELECT `id`,`execution_type`,`executed_by_staff_id`,`started_at_epoch_ms`,`finished_at_epoch_ms`,`file_name`,`file_size`,`file_hash`,`result`,`integrity_result`,`error_code` FROM `backup_history` ORDER BY `id`"));
+
+    private static final String FK_SELECT = "SELECT k.TABLE_NAME,k.CONSTRAINT_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.DELETE_RULE,r.UPDATE_RULE "
+            + "FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r "
+            + "ON k.CONSTRAINT_SCHEMA=r.CONSTRAINT_SCHEMA AND k.TABLE_NAME=r.TABLE_NAME AND k.CONSTRAINT_NAME=r.CONSTRAINT_NAME "
+            + "WHERE k.CONSTRAINT_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL AND k.REFERENCED_TABLE_SCHEMA=DATABASE()";
+
+    private enum Default { AUTO, GENERATED, REQUIRED, NULL, ONE, ZERO }
+    private record Column(String name, C06DatabaseEntry.Param type, boolean time, Default defaultValue) { }
+
+    // Ordered columns and defaults taken from V001–V005. These expectations do not depend on JDBC observations.
+    private static final Map<String, List<Column>> COLUMNS = fixtureColumns("""
+        users id:NUMBER:AUTO name:TEXT:REQUIRED name_kana:TEXT:NULL enrollment_start_date:TEXT:REQUIRED enrollment_end_date:TEXT:NULL status:TEXT:REQUIRED version:NUMBER:ONE created_at_epoch_ms:NUMBER:REQUIRED updated_at_epoch_ms:NUMBER:REQUIRED
+        staff id:NUMBER:AUTO login_id:TEXT:REQUIRED name:TEXT:REQUIRED password_hash:TEXT:REQUIRED role:TEXT:REQUIRED is_active:NUMBER:REQUIRED must_change_password:NUMBER:ONE failed_login_count:NUMBER:ZERO locked_until_epoch_ms:NUMBER:NULL auth_version:NUMBER:ONE version:NUMBER:ONE created_at_epoch_ms:NUMBER:REQUIRED updated_at_epoch_ms:NUMBER:REQUIRED
+        terminals id:NUMBER:AUTO terminal_name:TEXT:REQUIRED token_hash:TEXT:REQUIRED is_active:NUMBER:REQUIRED issued_at_epoch_ms:NUMBER:REQUIRED expires_at_epoch_ms:NUMBER:REQUIRED registered_by_staff_id:NUMBER:REQUIRED revoked_at_epoch_ms:NUMBER:NULL revoked_by_staff_id:NUMBER:NULL version:NUMBER:ONE
+        user_schedules id:NUMBER:AUTO user_id:NUMBER:REQUIRED effective_from_date:TEXT:REQUIRED start_time:TIME:NULL end_time:TIME:NULL updated_by_staff_id:NUMBER:REQUIRED version:NUMBER:ONE created_at_epoch_ms:NUMBER:REQUIRED updated_at_epoch_ms:NUMBER:REQUIRED
+        daily_schedules id:NUMBER:AUTO user_id:NUMBER:REQUIRED schedule_date:TEXT:REQUIRED start_time:TIME:NULL end_time:TIME:NULL updated_by_staff_id:NUMBER:REQUIRED version:NUMBER:ONE created_at_epoch_ms:NUMBER:REQUIRED updated_at_epoch_ms:NUMBER:REQUIRED
+        user_status_history id:NUMBER:AUTO user_id:NUMBER:REQUIRED effective_from_date:TEXT:REQUIRED status:TEXT:REQUIRED enrollment_start_date:TEXT:REQUIRED enrollment_end_date:TEXT:NULL recorded_by_staff_id:NUMBER:REQUIRED recorded_at_epoch_ms:NUMBER:REQUIRED
+        attendance id:NUMBER:AUTO user_id:NUMBER:REQUIRED attendance_date:TEXT:REQUIRED attendance_type:TEXT:REQUIRED scheduled_start_time:TIME:NULL scheduled_end_time:TIME:NULL schedule_source:TEXT:REQUIRED actual_start_at_epoch_s:NUMBER:NULL actual_end_at_epoch_s:NUMBER:NULL contact_status:TEXT:NULL start_method:TEXT:NULL end_method:TEXT:NULL note:TEXT:NULL created_by_staff_id:NUMBER:NULL updated_by_staff_id:NUMBER:NULL terminal_id:NUMBER:NULL is_deleted:NUMBER:ZERO deleted_at_epoch_ms:NUMBER:NULL deleted_by_staff_id:NUMBER:NULL version:NUMBER:ONE created_at_epoch_ms:NUMBER:REQUIRED updated_at_epoch_ms:NUMBER:REQUIRED active_slot:NUMBER:GENERATED
+        attendance_history id:NUMBER:AUTO attendance_id:NUMBER:REQUIRED operation_type:TEXT:REQUIRED before_data:TEXT:NULL after_data:TEXT:REQUIRED staff_id:NUMBER:REQUIRED reason:TEXT:NULL operated_at_epoch_ms:NUMBER:REQUIRED
+        qr_credentials id:NUMBER:AUTO user_id:NUMBER:REQUIRED token_hash:TEXT:REQUIRED issued_at_epoch_ms:NUMBER:REQUIRED issued_by_staff_id:NUMBER:REQUIRED revoked_at_epoch_ms:NUMBER:NULL revoked_by_staff_id:NUMBER:NULL active_slot:NUMBER:GENERATED
+        qr_requests request_id:TEXT:REQUIRED terminal_id:NUMBER:REQUIRED request_fingerprint:TEXT:REQUIRED user_id:NUMBER:NULL attendance_id:NUMBER:NULL result_code:TEXT:REQUIRED result_type:TEXT:NULL actual_at_epoch_s:NUMBER:NULL processed_at_epoch_ms:NUMBER:REQUIRED result_snapshot:TEXT:NULL
+        qr_scan_state user_id:NUMBER:REQUIRED last_success_at_epoch_ms:NUMBER:REQUIRED
+        operation_logs id:NUMBER:AUTO operated_at_epoch_ms:NUMBER:REQUIRED actor_type:TEXT:REQUIRED actor_id:NUMBER:NULL operation_type:TEXT:REQUIRED target_type:TEXT:NULL target_id:TEXT:NULL result:TEXT:REQUIRED reason_code:TEXT:NULL source_address:TEXT:NULL details:TEXT:NULL
+        settings key:TEXT:REQUIRED value:TEXT:REQUIRED updated_by_staff_id:NUMBER:REQUIRED version:NUMBER:ONE updated_at_epoch_ms:NUMBER:REQUIRED
+        backup_history id:NUMBER:AUTO execution_type:TEXT:REQUIRED executed_by_staff_id:NUMBER:NULL started_at_epoch_ms:NUMBER:REQUIRED finished_at_epoch_ms:NUMBER:NULL file_name:TEXT:NULL file_size:NUMBER:NULL file_hash:TEXT:NULL result:TEXT:REQUIRED integrity_result:TEXT:NULL error_code:TEXT:NULL
+        """);
+
+    private static Map<String, List<Column>> fixtureColumns(String specification) {
+        var result = new TreeMap<String, List<Column>>();
+        specification.lines().forEach(line -> {
+            String[] fields = line.split(" ");
+            var columns = new ArrayList<Column>();
+            for (int i = 1; i < fields.length; i++) {
+                String[] column = fields[i].split(":");
+                boolean time = "TIME".equals(column[1]);
+                columns.add(new Column(column[0], time ? C06DatabaseEntry.Param.TEXT
+                        : C06DatabaseEntry.Param.valueOf(column[1]), time, Default.valueOf(column[2])));
+            }
+            result.put(fields[0], List.copyOf(columns));
+        });
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static final java.util.regex.Pattern INSERT = java.util.regex.Pattern.compile(
+            "INSERT INTO `([a-z_]+)` \\(([^)]+)\\) VALUES \\(([?,]+)\\)");
+    private static final Map<String, C06DatabaseEntry.Sql> FIXED_SQL = fixedSql();
+
+    private static String insertSql(String table, List<String> names) {
+        var schema = COLUMNS.get(table);
+        if (schema == null || names.isEmpty() || new HashSet<>(names).size() != names.size()) return null;
+        for (String name : names) {
+            if (schema.stream().noneMatch(column -> column.name.equals(name) && column.defaultValue != Default.GENERATED)) {
+                return null;
+            }
+        }
+        return "INSERT INTO `" + table + "` (" + String.join(",", names.stream().map(name -> "`" + name + "`").toList())
+                + ") VALUES (" + String.join(",", Collections.nCopies(names.size(), "?")) + ")";
+    }
+
+    static C06DatabaseEntry.Sql approvedSql(String sql, boolean generatedKeys) {
+        if (sql == null) return null;
+        if (!generatedKeys) return FIXED_SQL.get(sql);
+        var matcher = INSERT.matcher(sql);
+        if (!matcher.matches()) return null;
+        String table = matcher.group(1);
+        var names = new ArrayList<String>();
+        for (String quoted : matcher.group(2).split(",", -1)) {
+            if (quoted.length() < 3 || quoted.charAt(0) != '`' || quoted.charAt(quoted.length() - 1) != '`') return null;
+            names.add(quoted.substring(1, quoted.length() - 1));
+        }
+        if (!sql.equals(insertSql(table, names))) return null;
+        return new C06DatabaseEntry.Sql(C06DatabaseEntry.Kind.INSERT, names.stream()
+                .map(name -> COLUMNS.get(table).stream().filter(column -> column.name.equals(name))
+                        .findFirst().orElseThrow().type).toList());
+    }
+
+    static Map<String, C06DatabaseEntry.Sql> approvedFixedSql() { return FIXED_SQL; }
+
+    private static Map<String, C06DatabaseEntry.Sql> fixedSql() {
+        var result = new HashMap<String, C06DatabaseEntry.Sql>();
+        var query = C06DatabaseEntry.Kind.SELECT;
+        var update = C06DatabaseEntry.Kind.UPDATE;
+        var numeric = C06DatabaseEntry.Param.NUMBER;
+        var text = C06DatabaseEntry.Param.TEXT;
+        SNAPSHOT_SQL.forEach((table, snapshot) -> {
+            result.put(snapshot, new C06DatabaseEntry.Sql(query, List.of()));
+            result.put("SELECT COUNT(*) FROM `" + table + "`", new C06DatabaseEntry.Sql(query, List.of()));
+        });
+        for (String table : List.of("users", "staff", "terminals", "attendance")) {
+            result.put("SELECT COUNT(*) FROM `" + table + "` WHERE id=-1", new C06DatabaseEntry.Sql(query, List.of()));
+        }
+        for (String sql : List.of("SELECT CONNECTION_ID()", "SELECT @@session.innodb_lock_wait_timeout", FK_SELECT,
+                "SELECT COUNT(*) FROM users WHERE id=-1", "SELECT COUNT(*) FROM staff WHERE id=-1",
+                "SELECT COUNT(*) FROM attendance WHERE id=-1")) {
+            result.put(sql, new C06DatabaseEntry.Sql(query, List.of()));
+        }
+        for (String sql : List.of("SELECT user_id FROM attendance WHERE id=?", "SELECT COUNT(*) FROM staff WHERE id=?",
+                "SELECT COUNT(*) FROM attendance WHERE user_id=?", "SELECT COUNT(*) FROM attendance WHERE user_id=? AND active_slot IS NULL",
+                "SELECT COUNT(*) FROM attendance WHERE user_id=? AND active_slot=1", "SELECT COUNT(*) FROM qr_credentials WHERE user_id=? AND active_slot IS NULL",
+                "SELECT COUNT(*) FROM qr_credentials WHERE user_id=? AND active_slot=1",
+                "SELECT COUNT(*) FROM users WHERE id=?", "SELECT version FROM users WHERE id=?")) {
+            result.put(sql, new C06DatabaseEntry.Sql(query, List.of(numeric)));
+        }
+        result.put("SELECT COUNT(*) FROM users WHERE id=? AND name=? AND status='ACTIVE' AND version=1",
+                new C06DatabaseEntry.Sql(query, List.of(numeric, text)));
+        result.put("UPDATE users SET id=-1 WHERE id=?", new C06DatabaseEntry.Sql(update, List.of(numeric)));
+        result.put("UPDATE attendance SET is_deleted=0,deleted_at_epoch_ms=NULL,deleted_by_staff_id=NULL WHERE id=?",
+                new C06DatabaseEntry.Sql(update, List.of(numeric)));
+        result.put("UPDATE users SET version=version+1,name=? WHERE id=?",
+                new C06DatabaseEntry.Sql(update, List.of(text, numeric)));
+        result.put("UPDATE attendance SET version=version+1,actual_end_at_epoch_s=?,end_method='MANUAL' WHERE id=?",
+                new C06DatabaseEntry.Sql(update, List.of(numeric, numeric)));
+        return Map.copyOf(result);
+    }
+
+    private static final Map<String, String> C07_INSERTS = Map.of(
+            insertSql("users", List.of("name", "enrollment_start_date", "status", "created_at_epoch_ms",
+                    "updated_at_epoch_ms")), "users",
+            insertSql("staff", List.of("login_id", "name", "password_hash", "role", "is_active", "created_at_epoch_ms",
+                    "updated_at_epoch_ms")), "staff",
+            insertSql("attendance", List.of("user_id", "attendance_date", "attendance_type", "schedule_source",
+                    "actual_start_at_epoch_s", "start_method", "created_at_epoch_ms", "updated_at_epoch_ms")), "attendance",
+            insertSql("attendance_history", List.of("attendance_id", "operation_type", "after_data", "staff_id",
+                    "operated_at_epoch_ms")), "attendance_history");
+
+    static C06DatabaseEntry.Sql c07Sql(String sql, boolean generatedKeys) {
+        if (sql == null) return null;
+        if (generatedKeys) return C07_INSERTS.containsKey(sql) ? approvedSql(sql, true) : null;
+        if (SNAPSHOT_SQL.containsValue(sql) || COLUMNS.keySet().stream().anyMatch(table ->
+                sql.equals("SELECT COUNT(*) FROM `" + table + "`"))
+                || Set.of("SELECT CONNECTION_ID()", "SELECT @@session.innodb_lock_wait_timeout",
+                        C07DatabaseEntry.VERSION).contains(sql)) return approvedSql(sql, false);
+        var number = C06DatabaseEntry.Param.NUMBER;
+        return switch (sql) {
+            case C07DatabaseEntry.OPTIMISTIC_UPDATE, C07DatabaseEntry.LOCK_UPDATE ->
+                    new C06DatabaseEntry.Sql(C06DatabaseEntry.Kind.UPDATE, List.of(number));
+            case C07DatabaseEntry.USER_LOCK, C07DatabaseEntry.CREATE_HISTORY ->
+                    new C06DatabaseEntry.Sql(C06DatabaseEntry.Kind.SELECT, List.of(number));
+            case C07DatabaseEntry.ACTIVE_ATTENDANCE ->
+                    new C06DatabaseEntry.Sql(C06DatabaseEntry.Kind.SELECT, List.of(number, C06DatabaseEntry.Param.TEXT));
+            default -> null;
+        };
+    }
+
+    static String c07InsertTable(String sql) { return C07_INSERTS.get(sql); }
+
+    static boolean isC06RetainedId(String table, long id) {
+        return C06_IDS.getOrDefault(table, Set.of()).contains(id);
+    }
+
+    static String c07AttendanceDay() { return DAY; }
+
+    private static Map<String, Object> c07FixtureRow(String table, String runId, String caseId, long firstUser,
+            long attendanceId, long staffId) {
+        String label = runId + "-" + caseId;
+        return switch (table) {
+            case "users" -> change(user(), "name", label + (firstUser == 0 ? "-primary" : "-other"));
+            case "staff" -> change(staff(), "login_id", "c07-" + java.util.UUID.nameUUIDFromBytes(
+                    label.getBytes(java.nio.charset.StandardCharsets.UTF_8)), "name", label);
+            case "attendance" -> attendance(firstUser);
+            case "attendance_history" -> history(attendanceId, staffId);
+            default -> throw new IllegalArgumentException("C07_FIXTURE_TABLE");
+        };
+    }
+
+    static List<Object> c07InsertValues(String table, String runId, String caseId, long user,
+            long attendance, long staff) {
+        return List.copyOf(c07FixtureRow(table, runId, caseId, user, attendance, staff).values());
+    }
+
+    void checkC07Retained(int completed) throws SQLException {
+        try (Connection connection = openApprovedConnection()) {
+            for (String table : COLUMNS.keySet().stream().sorted().toList()) {
+                long expected = switch (table) {
+                    case "users" -> 5L + 2L * completed;
+                    case "staff" -> 2L + completed;
+                    case "attendance" -> completed >= 2 ? 2L : 1L;
+                    case "attendance_history" -> completed >= 2 ? 1L : 0L;
+                    default -> 0L;
+                };
+                long actual = countRows(connection, table);
+                session.emit("TABLE=" + table + " COUNT_EXPECTED=" + expected + " COUNT_ACTUAL=" + actual);
+                assertEquals(expected, actual, "C07_RETAINED_COUNTS");
+            }
+            var observed = new LinkedHashMap<String, String>();
+            for (String table : List.of("users", "staff", "attendance")) {
+                observed.put(table, state(connection, table, C06_IDS.get(table)));
+                session.emit("TABLE=" + table + " C06_RETAINED_SHA256=" + observed.get(table));
+            }
+            if (completed == 0) c06Retained = Map.copyOf(observed);
+            else assertEquals(c06Retained, observed, "C07_C06_RETAINED_CHANGED");
+        }
+    }
+
+    void checkRetained(boolean after) throws SQLException {
+        try (Connection connection = openApprovedConnection()) {
+            for (String table : COLUMNS.keySet()) {
+                long expected = after ? switch (table) {
+                    case "users" -> 5;
+                    case "staff" -> 2;
+                    case "attendance" -> 1;
+                    default -> 0;
+                } : 0;
+                long actual = countRows(connection, table);
+                session.emit("TABLE=" + table + " COUNT_EXPECTED=" + expected + " COUNT_ACTUAL=" + actual);
+                assertEquals(expected, actual, "C06_RETAINED_COUNTS");
+            }
+        }
+    }
     private static String state(Connection c,String table) throws SQLException {
+        return state(c, table, Set.of());
+    }
+
+    private static String state(Connection c, String table, Set<Long> retained) throws SQLException {
         String sql=SNAPSHOT_SQL.get(table);
         if(sql==null) throw new IllegalArgumentException("SNAPSHOT_TABLE_NOT_ALLOWED");
         try {
@@ -286,7 +529,14 @@ class FoundationDatabaseIT {
                 ps.setQueryTimeout(5);
                 try(ResultSet rs=ps.executeQuery()) {
                     int n=rs.getMetaData().getColumnCount();
+                    var matched = new HashSet<Long>();
+                    if (!retained.isEmpty()) assertEquals(COLUMNS.get(table).size(), n, "C07_SNAPSHOT_COLUMNS");
                     while(rs.next()) {
+                        if (!retained.isEmpty()) {
+                            long id = rs.getLong(1);
+                            if (!retained.contains(id)) continue;
+                            assertTrue(matched.add(id), "C07_DUPLICATE_RETAINED_ID");
+                        }
                         digest.update((byte)1);
                         for(int i=1;i<=n;i++) {
                             String value=rs.getString(i);
@@ -297,6 +547,7 @@ class FoundationDatabaseIT {
                             digest.update(bytes);
                         }
                     }
+                    assertEquals(retained, matched, "C07_RETAINED_ID_SET");
                 }
             }
             return java.util.HexFormat.of().formatHex(digest.digest());
@@ -305,62 +556,146 @@ class FoundationDatabaseIT {
 
     // Table counts assume the separately approved exclusive test schema and session policy in C.
     // Check before savepoint rollback too: rollback alone must not hide unexpected row changes.
-    private static void rejectEvidence(Connection c, String label, String table,
+    private void rejectEvidence(Connection c, String label, String table,
             String expectedConstraint, SqlAction action, int... codes) throws SQLException {
         long before = countRows(c, table);
         String beforeState = state(c, table);
         Savepoint sp = c.setSavepoint();
         try {
-            SQLException ex;
-            try {
-                action.run();
-                throw new AssertionError("Unexpected acceptance: " + label);
-            } catch (SQLException failure) {
-                ex = failure;
-            }
+            var constraints = Set.of(expectedConstraint.split("\\|"));
+            var expectation = new C06DatabaseEntry.Rejection(constraints, codes);
+            SQLException ex = assertThrows(SQLException.class, () -> session.withExpected(constraints, codes, action),
+                    "C06_EXPECTED_REJECTION");
             String state = safeState(ex);
             String observed = observedConstraint(ex);
+            assertTrue(expectation.matches(state, ex.getErrorCode(), observed), "C06_REJECTION_MISMATCH");
             long after = countRows(c, table);
-            System.out.printf("CASE=%s TABLE=%s CODE=%d SQLSTATE=%s EXPECTED_CONSTRAINT=%s OBSERVED_CONSTRAINT=%s ROWS_BEFORE=%d ROWS_AFTER_REJECT=%d%n",
-                    label, table, ex.getErrorCode(), state, expectedConstraint, observed, before, after);
-            assertTrue(Arrays.stream(codes).anyMatch(code -> code == ex.getErrorCode()), "Unexpected vendor code: " + label);
-            assertTrue(expectedState(ex.getErrorCode(), state), "Unexpected SQLState: " + label);
-            if (!"N/A".equals(expectedConstraint) && !"UNSPECIFIED".equals(expectedConstraint)) {
-                assertEquals(expectedConstraint, observed, "Constraint evidence mismatch: " + label);
-            }
+            session.emit("CASE=" + label + " TABLE=" + table + " CODE=" + ex.getErrorCode() + " SQLSTATE=" + state
+                    + " EXPECTED_CONSTRAINT=" + expectedConstraint + " OBSERVED_CONSTRAINT=" + observed
+                    + " ROWS_BEFORE=" + before + " ROWS_AFTER_REJECT=" + after + " STATE_SHA256=" + beforeState);
             assertEquals(before, after, "Rejected statement changed row count: " + label);
-            assertEquals(beforeState, state(c, table), "Rejected row state changed: " + label);
-            System.out.printf("CASE=%s ROW_STATE_AFTER_REJECT=UNCHANGED%n", label);
+            assertTrue(beforeState.equals(state(c, table)), "Rejected row state changed: " + label);
+        } catch (SQLException | RuntimeException | AssertionError failure) {
+            session.stop(false);
+            throw failure;
         } finally {
             c.rollback(sp);
-            c.releaseSavepoint(sp);
-            long restored = countRows(c, table);
-            System.out.printf("CASE=%s ROWS_AFTER_SAVEPOINT_ROLLBACK=%d%n", label, restored);
-            assertEquals(before, restored, "Savepoint row count mismatch: " + label);
-            assertEquals(beforeState, state(c, table), "Savepoint row state changed: " + label);
+            if (!session.stopped()) {
+                c.releaseSavepoint(sp);
+                long restored = countRows(c, table);
+                assertEquals(before, restored, "Savepoint row count mismatch: " + label);
+                assertTrue(beforeState.equals(state(c, table)), "Savepoint row state changed: " + label);
+                session.emit("CASE=" + label + " ROWS_AFTER_SAVEPOINT_ROLLBACK=" + restored + " STATE_SHA256=" + beforeState);
+            }
         }
     }
 
-    private static void invalidNamed(Connection c, String label, String table,
+    private void invalidNamed(Connection c, String label, String table,
             Map<String,Object> values, String expectedConstraint, int... codes) throws SQLException {
         rejectEvidence(c, label, table, expectedConstraint, () -> insert(c, table, values), codes);
     }
 
-    private static void valid(Connection c, String table, Map<String,Object> values) throws SQLException {
+    private void valid(Connection c, String table, Map<String,Object> values) throws SQLException {
         String label=StackWalker.getInstance().walk(frames->frames.skip(1).findFirst().map(f->f.getMethodName()+"_L"+f.getLineNumber()+"_"+table).orElseThrow());
         long before = countRows(c, table);
         String beforeState = state(c, table);
         Savepoint sp = c.setSavepoint();
         try {
-            insert(c, table, values);
+            long id = insert(c, table, values);
             long after = countRows(c, table);
-            System.out.printf("CASE=%s ROWS_BEFORE=%d ROWS_AFTER_INSERT=%d%n", label, before, after);
             assertEquals(before + 1, after);
+            var expected = expectedRow(table, values, id);
+            checkCompleteRow(c, table, expected);
+            session.emit("CASE=" + label + " ROWS_BEFORE=" + before + " ROWS_AFTER_INSERT=" + after
+                    + " EXPECTED_FULL_ROW=PASS STATE_SHA256=" + state(c, table));
+            if (keyCoverage.add(table)) verifyRequiredAndPrimary(c, table, values, expected.getFirst());
+        } catch (SQLException | RuntimeException | AssertionError failure) {
+            session.stop(false);
+            throw failure;
         } finally {
             c.rollback(sp);
-            c.releaseSavepoint(sp);
-            assertEquals(before, countRows(c, table));
-            assertEquals(beforeState, state(c, table), "Valid case rollback row state");
+            if (!session.stopped()) {
+                c.releaseSavepoint(sp);
+                assertEquals(before, countRows(c, table));
+                assertTrue(beforeState.equals(state(c, table)), "Valid case rollback row state");
+            }
+        }
+    }
+
+    static List<String> expectedRow(String table, Map<String,Object> values, long generatedId) {
+        var columns = COLUMNS.get(table);
+        var result = new ArrayList<String>();
+        for (Column column : columns) {
+            String value;
+            if (values.containsKey(column.name)) {
+                value = Objects.toString(values.get(column.name), null);
+                if (column.time && value != null && value.indexOf('.') >= 0) {
+                    // TIME(0) truncates fractional seconds with the fixed modes used by this suite.
+                    value = value.substring(0, value.indexOf('.'));
+                }
+            } else {
+                value = switch (column.defaultValue) {
+                    case AUTO -> {
+                        if (generatedId <= 0) throw new AssertionError("C06_GENERATED_KEY_REQUIRED");
+                        yield Long.toString(generatedId);
+                    }
+                    case ONE -> "1";
+                    case ZERO -> "0";
+                    case NULL -> null;
+                    case REQUIRED -> throw new AssertionError("C06_FIXTURE_REQUIRED_COLUMN");
+                    case GENERATED -> "attendance".equals(table)
+                            ? "0".equals(Objects.toString(values.getOrDefault("is_deleted", 0))) ? "1" : null
+                            : values.get("revoked_at_epoch_ms") == null ? "1" : null;
+                };
+            }
+            result.add(value);
+        }
+        return result;
+    }
+
+    static void checkCompleteRow(Connection c, String table, List<String> expected) throws SQLException {
+        try (var statement = c.prepareStatement(SNAPSHOT_SQL.get(table)); var rows = statement.executeQuery()) {
+            assertEquals(expected.size(), rows.getMetaData().getColumnCount(), "C06_ALL_COLUMNS");
+            int matching = 0;
+            while (rows.next()) {
+                if (Objects.equals(expected.getFirst(), rows.getString(1))) {
+                    matching++;
+                    for (int index = 0; index < expected.size(); index++) {
+                        assertTrue(Objects.equals(expected.get(index), rows.getString(index + 1)),
+                                "C06_FULL_ROW_MISMATCH_" + COLUMNS.get(table).get(index).name);
+                    }
+                }
+            }
+            assertEquals(1, matching, "C06_FIXTURE_KEY");
+        }
+    }
+
+    private void verifyRequiredAndPrimary(Connection c, String table, Map<String,Object> original, String key)
+            throws SQLException {
+        var columns = COLUMNS.get(table);
+        var primary = columns.getFirst();
+        var isolated = new LinkedHashMap<>(original);
+        // For each secondary UNIQUE, choose a different key before testing the PRIMARY.
+        switch (table) {
+            case "staff" -> isolated.put("login_id", "c06-" + token());
+            case "terminals" -> isolated.put("token_hash", hash());
+            case "user_schedules" -> isolated.put("effective_from_date", "2027-01-15");
+            case "daily_schedules" -> isolated.put("schedule_date", "2027-01-15");
+            case "attendance" -> isolated.put("attendance_date", "2027-01-15");
+            case "qr_credentials" -> {
+                isolated.put("token_hash", hash());
+                isolated.put("revoked_at_epoch_ms", NOW);
+                isolated.put("revoked_by_staff_id", original.get("issued_by_staff_id"));
+            }
+            default -> { }
+        }
+        Object primaryValue = primary.type == C06DatabaseEntry.Param.NUMBER ? Long.valueOf(key) : key;
+        invalidNamed(c, "T09_PK_" + table, table, change(isolated, primary.name, primaryValue), "PRIMARY", 1062);
+        for (Column column : columns) {
+            if (Set.of(Default.REQUIRED, Default.ONE, Default.ZERO).contains(column.defaultValue)) {
+                invalidNamed(c, "T09_REQUIRED_" + table + "_" + column.name, table,
+                        change(isolated, column.name, null), "N/A", 1048);
+            }
         }
     }
     private static Map<String,Object> user() { return row("name", "Synthetic " + token(), "enrollment_start_date", DAY, "status", "ACTIVE", "created_at_epoch_ms", NOW, "updated_at_epoch_ms", NOW); }
@@ -377,8 +712,11 @@ class FoundationDatabaseIT {
             long a=insert(c,"attendance",attendance(u));
             assertEquals(0L, scalar(c,"SELECT COUNT(*) FROM users WHERE id=-1"));
             invalidNamed(c,"t08ForeignKeysAndRestrict_01","attendance",attendance(-1),"fk_attendance_user_id",1452);
+            String childState = state(c, "attendance");
             rejectEvidence(c, "T08_PARENT_RESTRICT", "users", "fk_attendance_user_id", () -> update(c,"UPDATE users SET id=-1 WHERE id=?",u),1451);
             assertEquals(u,scalar(c,"SELECT user_id FROM attendance WHERE id=?",a));
+            assertTrue(childState.equals(state(c, "attendance")), "C06_RESTRICT_CHILD_STATE");
+            session.emit("CASE=T08_PARENT_RESTRICT CHILD_STATE_SHA256=" + childState);
             assertEquals(1L,scalar(c,"SELECT COUNT(*) FROM staff WHERE id=?",s));
         });
     }
@@ -411,11 +749,7 @@ class FoundationDatabaseIT {
                 "settings|fk_settings_updated_by_staff_id|updated_by_staff_id|staff|id|RESTRICT|RESTRICT",
                 "backup_history|fk_backup_history_executed_by_staff_id|executed_by_staff_id|staff|id|RESTRICT|RESTRICT");
             Set<String> actual=new HashSet<>();
-            String sql="SELECT k.TABLE_NAME,k.CONSTRAINT_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.DELETE_RULE,r.UPDATE_RULE "
-                +"FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r "
-                +"ON k.CONSTRAINT_SCHEMA=r.CONSTRAINT_SCHEMA AND k.TABLE_NAME=r.TABLE_NAME AND k.CONSTRAINT_NAME=r.CONSTRAINT_NAME "
-                +"WHERE k.CONSTRAINT_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL AND k.REFERENCED_TABLE_SCHEMA=DATABASE()";
-            try(PreparedStatement ps=c.prepareStatement(sql)) {
+            try(PreparedStatement ps=c.prepareStatement(FK_SELECT)) {
                 ps.setQueryTimeout(5);
                 try(ResultSet rs=ps.executeQuery()) {
                     while(rs.next()) {
@@ -585,7 +919,9 @@ class FoundationDatabaseIT {
             valid(c,"attendance",change(b,"attendance_type","ABSENT","actual_start_at_epoch_s",null,"start_method",null));
             valid(c,"attendance",change(b,"actual_end_at_epoch_s",NOW/1000,"end_method","MANUAL"));
             valid(c,"attendance",change(b,"schedule_source","BASE","scheduled_start_time","12:00:00"));
-            invalidNamed(c,"t09_attendance_01","attendance",change(b,"attendance_type","UNKNOWN"),"UNSPECIFIED",4025);
+            // An unknown type can satisfy neither branch of the actual-shape predicate.
+            invalidNamed(c,"t09_attendance_01","attendance",change(b,"attendance_type","UNKNOWN"),
+                    "chk_attendance_attendance_type|chk_attendance_actual_shape",4025);
             invalidNamed(c,"t09_attendance_02","attendance",change(b,"attendance_type","ABSENT"),"chk_attendance_actual_shape",4025);
             invalidNamed(c,"t09_attendance_03","attendance",change(b,"actual_start_at_epoch_s",null),"chk_attendance_actual_shape",4025);
             invalidNamed(c,"t09_attendance_04","attendance",change(b,"actual_end_at_epoch_s",NOW/1000+1),"chk_attendance_actual_shape",4025);
@@ -608,7 +944,8 @@ class FoundationDatabaseIT {
             valid(c,"attendance_history",change(b,"operation_type","CORRECT","before_data",JSON));
             valid(c,"attendance_history",change(b,"operation_type","DELETE","before_data",JSON));
             valid(c,"attendance_history",change(b,"operation_type","RESTORE","before_data",JSON));
-            invalidNamed(c,"t09_attendance_history_01","attendance_history",change(b,"operation_type","BAD"),"UNSPECIFIED",4025);
+            invalidNamed(c,"t09_attendance_history_01","attendance_history",change(b,"operation_type","BAD","before_data",JSON),
+                    "chk_attendance_history_operation_type",4025);
             invalidNamed(c,"t09_attendance_history_02","attendance_history",change(b,"operation_type","CORRECT"),"chk_attendance_history_before_presence",4025);
             invalidNamed(c,"t09_attendance_history_03","attendance_history",change(b,"after_data","{"),"chk_attendance_history_after_json",4025);
             invalidNamed(c,"t09_attendance_history_04","attendance_history",change(b,"before_data","{","operation_type","CORRECT"),"chk_attendance_history_before_json",4025);
@@ -640,7 +977,8 @@ class FoundationDatabaseIT {
             valid(c,"qr_requests",change(b,"result_type","CHECK_IN","user_id",u,"attendance_id",a,"actual_at_epoch_s",NOW/1000,"result_snapshot",JSON));
             invalidNamed(c,"t09_qr_requests_01","qr_requests",change(b,"request_fingerprint","bad"),"chk_qr_requests_request_fingerprint",4025);
             invalidNamed(c,"t09_qr_requests_02","qr_requests",change(b,"result_snapshot","{"),"chk_qr_requests_snapshot_json",4025);
-            invalidNamed(c,"t09_qr_requests_03","qr_requests",change(b,"result_type","BAD"),"UNSPECIFIED",4025);
+            invalidNamed(c,"t09_qr_requests_03","qr_requests",change(b,"result_type","BAD","user_id",u,
+                    "attendance_id",a,"actual_at_epoch_s",NOW/1000,"result_snapshot",JSON),"chk_qr_requests_result_type",4025);
             invalidNamed(c,"t09_qr_requests_04","qr_requests",change(b,"result_type","CHECK_IN"),"chk_qr_requests_result_shape",4025);
             invalidNamed(c,"t09_qr_requests_05","qr_requests",change(b,"actual_at_epoch_s",NOW/1000),"chk_qr_requests_result_shape",4025);
             insert(c,"qr_requests",b);
@@ -752,10 +1090,9 @@ class FoundationDatabaseIT {
     // C-02A: these cases remain unreachable until both fixed guards are separately approved.
     // Committed synthetic fixtures are retained; no physical delete or automatic retry.
     // A later approved execution must provision the shared RUN_ID before any fixture work.
-    private final String runId = null;
     private record Fixture(long u, long other, long staffId, long attendanceId) { }
 
-    private static long connectionId(Connection c) throws SQLException {
+    static long connectionId(Connection c) throws SQLException {
         return scalar(c, "SELECT CONNECTION_ID()");
     }
     private static void begin(Connection c) throws SQLException {
@@ -767,18 +1104,33 @@ class FoundationDatabaseIT {
         assertTrue(connectionId(a) != connectionId(b), "Independent physical connections required");
     }
     private Fixture fixture(boolean withAttendance) throws SQLException {
-        try (Connection c=openApprovedConnection()) {
+        return fixture(withAttendance, null);
+    }
+
+    private Fixture fixture(boolean withAttendance, String c07Case) throws SQLException {
+        try (Connection c = c07Case == null ? openApprovedConnection() : session.openFixture()) {
             begin(c);
             try {
-                long u=insert(c,"users",change(user(),"name","Synthetic "+runId));
-                long other=insert(c,"users",user());
-                long s=insert(c,"staff",staff());
+                long u = insert(c, "users", c07Case == null ? change(user(), "name", "Synthetic " + runId)
+                        : c07FixtureRow("users", runId, c07Case, 0, 0, 0));
+                long other = insert(c, "users", c07Case == null ? user()
+                        : c07FixtureRow("users", runId, c07Case, u, 0, 0));
+                long s = insert(c, "staff", c07Case == null ? staff()
+                        : c07FixtureRow("staff", runId, c07Case, u, 0, 0));
                 long a=withAttendance ? insert(c,"attendance",attendance(u)) : 0L;
-                System.out.printf("RUN_ID=%s FIXTURE_COMMIT_PLANNED=%d,%d,%d,%d%n",runId,u,other,s,a);
+                if (c07Case == null) {
+                    System.out.printf("RUN_ID=%s FIXTURE_COMMIT_PLANNED=%d,%d,%d,%d%n",runId,u,other,s,a);
+                } else {
+                    session.emit("CASE_ID=" + c07Case + " FIXTURE_COMMIT_PLANNED=" + u + "," + other + "," + s);
+                }
                 c.commit();
-                System.out.printf("RUN_ID=%s FIXTURE_USER=%d OTHER_USER=%d STAFF=%d ATTENDANCE=%d RETAINED=Yes%n",runId,u,other,s,a);
+                if (c07Case == null) {
+                    System.out.printf("RUN_ID=%s FIXTURE_USER=%d OTHER_USER=%d STAFF=%d ATTENDANCE=%d RETAINED=Yes%n",
+                            runId,u,other,s,a);
+                }
                 return new Fixture(u,other,s,a);
             } catch (SQLException | RuntimeException | Error ex) {
+                if (session != null) session.stop(false);
                 c.rollback();
                 throw ex;
             }
@@ -791,20 +1143,31 @@ class FoundationDatabaseIT {
         assertEquals(expected,scalar(c,"SELECT version FROM users WHERE id=?",u));
     }
     private void txEvidence(String id,String result,long start) {
-        System.out.printf("RUN_ID=%s CASE=%s TX_RESULT=%s ELAPSED_MS=%d%n",runId,id,result,(System.nanoTime()-start)/1_000_000);
+        long elapsed = (System.nanoTime() - start) / 1_000_000;
+        if (session != null && session.c07()) session.emit("CASE=" + id + " TX_RESULT=" + result + " ELAPSED_MS=" + elapsed);
+        else System.out.printf("RUN_ID=%s CASE=%s TX_RESULT=%s ELAPSED_MS=%d%n", runId, id, result, elapsed);
     }
-    private static void await(java.util.concurrent.CountDownLatch latch) throws InterruptedException {
-        if (!latch.await(5,java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("BARRIER_TIMEOUT");
+    private static void await(java.util.concurrent.CountDownLatch latch)
+            throws InterruptedException, java.util.concurrent.TimeoutException {
+        if (!latch.await(5,java.util.concurrent.TimeUnit.SECONDS)) throw new java.util.concurrent.TimeoutException("BARRIER_TIMEOUT");
     }
     private static <T> T done(java.util.concurrent.Future<T> f) throws Exception {
         return f.get(15,java.util.concurrent.TimeUnit.SECONDS);
     }
-    private static void stopWorkers(java.util.concurrent.ExecutorService executor) throws InterruptedException {
-        executor.shutdownNow();
-        assertTrue(executor.awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS),"WORKER_TERMINATION_UNCONFIRMED");
+    private C07DatabaseEntry.Scope requireC07(String id) throws SQLException {
+        if (session == null || !session.c07()) throw new IllegalStateException("C06_CASE_NOT_APPROVED");
+        var scope = session.c07Scope();
+        scope.requireCase(id);
+        return scope;
+    }
+
+    private void stopC07(Throwable failure) {
+        session.stop(failure instanceof java.util.concurrent.TimeoutException
+                || failure instanceof InterruptedException && !session.stopped());
     }
     @Test @org.junit.jupiter.api.Timeout(30)
     void t14CommitAcrossConnections() throws SQLException {
+        requireC06Case();
         long start=System.nanoTime();
         try (Connection a=openApprovedConnection(); Connection b=openApprovedConnection()) {
             distinct(a,b); begin(a); begin(b);
@@ -821,11 +1184,15 @@ class FoundationDatabaseIT {
                 assertVersion(b,u,1);
                 System.out.printf("RUN_ID=%s CASE=T14 RETAINED_USER=%d CONNECTION_A=%d CONNECTION_B=%d%n",runId,u,connectionId(a),connectionId(b));
                 txEvidence("T14","COMMIT_VISIBLE",start);
+            } catch (SQLException | RuntimeException | AssertionError failure) {
+                session.stop(false);
+                throw failure;
             } finally { try { a.rollback(); } finally { b.rollback(); } }
         }
     }
     @Test @org.junit.jupiter.api.Timeout(30)
     void t15FullRollback() throws SQLException {
+        requireC06Case();
         long start=System.nanoTime(); Fixture f=fixture(false);
         try (Connection a=openApprovedConnection(); Connection b=openApprovedConnection()) {
             distinct(a,b); begin(a); begin(b);
@@ -837,152 +1204,275 @@ class FoundationDatabaseIT {
                 catch (IllegalStateException ex) { assertEquals("SYNTHETIC_FAILURE",ex.getMessage(),"Expected synthetic failure"); a.rollback(); }
                 assertEquals(before,state(b,"users"),"Full rollback row state");
                 txEvidence("T15","FULL_ROLLBACK_VERIFIED",start);
+            } catch (SQLException | RuntimeException | AssertionError failure) {
+                session.stop(false);
+                throw failure;
             } finally { try { a.rollback(); } finally { b.rollback(); } }
         }
     }
     @Test @org.junit.jupiter.api.Timeout(30)
     void t16AtomicHistoryFullRollback() throws SQLException {
+        requireC06Case();
         long start=System.nanoTime(); Fixture f=fixture(true);
         try (Connection a=openApprovedConnection(); Connection b=openApprovedConnection()) {
             distinct(a,b); begin(a); begin(b);
             try {
                 var before=state(b,"attendance"); var histories=state(b,"attendance_history"); b.rollback();
                 assertEquals(1,update(a,"UPDATE attendance SET version=version+1,actual_end_at_epoch_s=?,end_method='MANUAL' WHERE id=?",NOW/1000,f.attendanceId()));
-                SQLException failure=assertThrows(SQLException.class,()->insert(a,"attendance_history",change(history(f.attendanceId(),f.staffId()),"after_data","{")));
-                assertEquals(4025,failure.getErrorCode());
-                assertTrue(expectedState(4025,safeState(failure)));
-                assertEquals("chk_attendance_history_after_json",observedConstraint(failure),"Expected history CHECK");
+                invalidNamed(a,"T16_HISTORY_CHECK","attendance_history",
+                        change(history(f.attendanceId(),f.staffId()),"after_data","{"),"chk_attendance_history_after_json",4025);
+                assertEquals(0L,scalar(a,"SELECT COUNT(*) FROM staff WHERE id=-1"));
+                invalidNamed(a,"T16_HISTORY_FK","attendance_history",
+                        history(f.attendanceId(), -1L),"fk_attendance_history_staff_id",1452);
                 a.rollback();
                 assertEquals(before,state(b,"attendance"),"Attendance full rollback");
                 assertEquals(histories,state(b,"attendance_history"),"History full rollback");
                 txEvidence("T16","FULL_ROLLBACK_VERIFIED",start);
+            } catch (SQLException | RuntimeException | AssertionError failure) {
+                session.stop(false);
+                throw failure;
             } finally { try { a.rollback(); } finally { b.rollback(); } }
         }
     }
     @Test @org.junit.jupiter.api.Timeout(30)
     void t17OptimisticLock() throws Exception {
-        long start=System.nanoTime(); Fixture f=fixture(false);
-        var executor=java.util.concurrent.Executors.newSingleThreadExecutor();
-        var read=new java.util.concurrent.CountDownLatch(1);
-        var committed=new java.util.concurrent.CountDownLatch(1);
-        try (Connection a=openApprovedConnection()) {
-            begin(a); long aid=connectionId(a);
+        String caseId = "t17OptimisticLock";
+        var scope = requireC07(caseId);
+        long start = System.nanoTime();
+        Fixture f = fixture(false, caseId);
+        var read = new java.util.concurrent.CountDownLatch(1);
+        var committed = new java.util.concurrent.CountDownLatch(1);
+        try (Connection a = openApprovedConnection()) {
+            begin(a);
+            long aid = connectionId(a);
             try {
-                assertVersion(a,f.u(),1);
-                var future=executor.submit(()->{
-                    try (Connection b=openApprovedConnection()) {
+                assertVersion(a, f.u(), 1);
+                checkCompleteRow(a, "users", expectedRow("users", c07FixtureRow("users", runId, caseId, 0, 0, 0), f.u()));
+                var future = scope.submit(C07DatabaseEntry.Role.PEER, () -> {
+                    try (Connection b = openApprovedConnection()) {
                         begin(b);
                         try {
-                            assertTrue(aid!=connectionId(b)); assertVersion(b,f.u(),1); read.countDown(); await(committed);
-                            return update(b,"UPDATE users SET version=version+1 WHERE id=? AND version=1",f.u());
-                        } finally { b.rollback(); }
+                            assertTrue(aid != connectionId(b));
+                            assertVersion(b, f.u(), 1);
+                            read.countDown();
+                            await(committed);
+                            return update(b, C07DatabaseEntry.OPTIMISTIC_UPDATE, f.u());
+                        } catch (Exception | AssertionError failure) {
+                            stopC07(failure);
+                            throw failure;
+                        } finally {
+                            b.rollback();
+                        }
                     }
                 });
-                await(read); assertEquals(1,update(a,"UPDATE users SET version=version+1 WHERE id=? AND version=1",f.u()));
-                a.commit(); committed.countDown(); assertEquals(0,done(future).intValue());
-                assertVersion(a,f.u(),2); txEvidence("T17","ONE_WINNER",start);
-            } finally { try { a.rollback(); } finally { committed.countDown(); stopWorkers(executor); } }
+                await(read);
+                assertEquals(1, update(a, C07DatabaseEntry.OPTIMISTIC_UPDATE, f.u()));
+                a.commit();
+                committed.countDown();
+                assertEquals(0, done(future).intValue());
+                assertVersion(a, f.u(), 2);
+                try (Connection observer = openApprovedConnection()) {
+                    distinct(a, observer);
+                    assertVersion(observer, f.u(), 2);
+                    var expected = c07FixtureRow("users", runId, caseId, 0, 0, 0);
+                    expected.put("version", 2);
+                    checkCompleteRow(observer, "users", expectedRow("users", expected, f.u()));
+                    session.emit("CASE_ID=" + caseId + " WINNER_ROWS=1 LOSER_ROWS=0 VERSION=2 ALL_COLUMNS=PASS");
+                }
+                txEvidence("T17", "ONE_WINNER", start);
+            } catch (Exception | AssertionError failure) {
+                stopC07(failure);
+                throw failure;
+            } finally {
+                try { a.rollback(); } finally { committed.countDown(); }
+            }
         }
     }
+
     @Test @org.junit.jupiter.api.Timeout(30)
     void t18RowLockAndRegistration() throws Exception {
-        long start=System.nanoTime(); Fixture f=fixture(false);
-        var executor=java.util.concurrent.Executors.newSingleThreadExecutor();
-        var attempting=new java.util.concurrent.CountDownLatch(1);
-        try (Connection a=openApprovedConnection()) {
-            begin(a); long aid=connectionId(a);
+        String caseId = "t18RowLockAndRegistration";
+        var scope = requireC07(caseId);
+        long start = System.nanoTime();
+        Fixture f = fixture(false, caseId);
+        try (Connection a = openApprovedConnection()) {
+            begin(a);
+            long aid = connectionId(a);
             try {
-                lockUser(a,f.u());
-                assertEquals(0L,scalar(a,"SELECT COUNT(*) FROM attendance WHERE user_id=? AND attendance_date=? AND active_slot=1",f.u(),DAY));
-                var future=executor.submit(()->{
-                    try (Connection b=openApprovedConnection()) {
+                lockUser(a, f.u());
+                assertEquals(0L, scalar(a, C07DatabaseEntry.ACTIVE_ATTENDANCE, f.u(), DAY));
+                var future = scope.submit(C07DatabaseEntry.Role.PEER, () -> {
+                    try (Connection b = openApprovedConnection()) {
                         begin(b);
                         try {
-                            assertTrue(aid!=connectionId(b)); lockUser(b,f.other()); b.rollback();
-                            attempting.countDown(); long waitStart=System.nanoTime(); lockUser(b,f.u());
-                            long found=scalar(b,"SELECT COUNT(*) FROM attendance WHERE user_id=? AND attendance_date=? AND active_slot=1",f.u(),DAY);
-                            System.out.printf("RUN_ID=%s CASE=T18 LOCK_CALL_MS=%d%n",runId,(System.nanoTime()-waitStart)/1_000_000);
+                            assertTrue(aid != connectionId(b));
+                            lockUser(b, f.other());
+                            b.rollback();
+                            session.emit("CASE_ID=" + caseId + " DISTINCT_USER_LOCK=PASS");
+                            long waitStart = System.nanoTime();
+                            lockUser(b, f.u());
+                            long found = scalar(b, C07DatabaseEntry.ACTIVE_ATTENDANCE, f.u(), DAY);
+                            session.emit("CASE_ID=" + caseId + " LOCK_CALL_MS=" + (System.nanoTime() - waitStart) / 1_000_000
+                                    + " PEER_ACTIVE=" + found);
                             return found;
-                        } finally { b.rollback(); }
+                        } catch (Exception | AssertionError failure) {
+                            stopC07(failure);
+                            throw failure;
+                        } finally {
+                            b.rollback();
+                        }
                     }
                 });
-                await(attempting);
-                long id=insert(a,"attendance",attendance(f.u())); insert(a,"attendance_history",history(id,f.staffId()));
-                a.commit(); assertEquals(1L,done(future).longValue());
-                assertEquals(1L,scalar(a,"SELECT COUNT(*) FROM attendance WHERE user_id=? AND attendance_date=? AND active_slot=1",f.u(),DAY));
-                assertEquals(1L,scalar(a,"SELECT COUNT(*) FROM attendance_history WHERE attendance_id=? AND operation_type='CREATE'",id));
-                System.out.printf("RUN_ID=%s CASE=T18 RETAINED_ATTENDANCE=%d%n",runId,id);
-                txEvidence("T18","ONE_REGISTRATION",start);
-            } finally { try { a.rollback(); } finally { stopWorkers(executor); } }
+                scope.awaitLockCall();
+                observeIncomplete(future);
+                session.emit("CASE_ID=" + caseId + " PEER_INCOMPLETE_BEFORE_COMMIT_MS=100");
+                var attendance = attendance(f.u());
+                long id = insert(a, "attendance", attendance);
+                var history = history(id, f.staffId());
+                long historyId = insert(a, "attendance_history", history);
+                a.commit();
+                assertEquals(1L, done(future).longValue());
+                assertEquals(1L, scalar(a, C07DatabaseEntry.ACTIVE_ATTENDANCE, f.u(), DAY));
+                assertEquals(1L, scalar(a, C07DatabaseEntry.CREATE_HISTORY, id));
+                checkCompleteRow(a, "attendance", expectedRow("attendance", attendance, id));
+                checkCompleteRow(a, "attendance_history", expectedRow("attendance_history", history, historyId));
+                session.emit("CASE_ID=" + caseId + " WINNER_ACTIVE=1 CREATE_HISTORY=1 ALL_COLUMNS=PASS");
+                txEvidence("T18", "ONE_REGISTRATION", start);
+            } catch (Exception | AssertionError failure) {
+                stopC07(failure);
+                throw failure;
+            } finally {
+                a.rollback();
+            }
         }
     }
+
+    static void observeIncomplete(java.util.concurrent.Future<?> future) throws Exception {
+        try {
+            future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException expected) {
+            return;
+        }
+        throw new AssertionError("C07_PEER_COMPLETED_BEFORE_COMMIT");
+    }
+
     @Test @org.junit.jupiter.api.Timeout(30)
     void t19LockTimeout() throws Exception {
-        long start=System.nanoTime(); Fixture f=fixture(false);
-        var executor=java.util.concurrent.Executors.newSingleThreadExecutor();
-        try (Connection a=openApprovedConnection()) {
-            begin(a); long aid=connectionId(a);
+        String caseId = "t19LockTimeout";
+        var scope = requireC07(caseId);
+        long start = System.nanoTime();
+        Fixture f = fixture(false, caseId);
+        try (Connection a = openApprovedConnection()) {
+            begin(a);
+            long aid = connectionId(a);
             try {
-                var before=state(a,"users"); a.rollback(); lockUser(a,f.u());
-                var future=executor.submit(()->{
-                    try(Connection b=openApprovedConnection()) {
+                var before = state(a, "users");
+                a.rollback();
+                lockUser(a, f.u());
+                var future = scope.submit(C07DatabaseEntry.Role.PEER, () -> {
+                    try (Connection b = openApprovedConnection()) {
                         begin(b);
                         try {
-                            assertTrue(aid!=connectionId(b));
-                            assertEquals(1,update(b,"UPDATE users SET version=version+1 WHERE id=?",f.other()));
-                            long waiting=System.nanoTime();
-                            SQLException ex=assertThrows(SQLException.class,()->lockUser(b,f.u()));
-                            assertEquals(1205,ex.getErrorCode()); assertEquals("HY000",safeState(ex),"Timeout SQLState");
-                            System.out.printf("RUN_ID=%s CASE=T19_TIMEOUT CODE=%d SQLSTATE=%s WAIT_MS=%d%n",runId,ex.getErrorCode(),safeState(ex),(System.nanoTime()-waiting)/1_000_000);
-                        } finally { b.rollback(); }
+                            assertTrue(aid != connectionId(b));
+                            assertEquals(1, update(b, C07DatabaseEntry.LOCK_UPDATE, f.other()));
+                            long waiting = System.nanoTime();
+                            SQLException ex = assertThrows(SQLException.class, () -> lockUser(b, f.u()));
+                            assertEquals(1205, ex.getErrorCode());
+                            assertEquals("HY000", safeState(ex), "Timeout SQLState");
+                            session.emit("CASE_ID=" + caseId + " WAIT_MS=" + (System.nanoTime() - waiting) / 1_000_000);
+                        } catch (Exception | AssertionError failure) {
+                            stopC07(failure);
+                            throw failure;
+                        } finally {
+                            b.rollback();
+                        }
                         return true;
                     }
                 });
-                assertTrue(done(future)); a.rollback();
-                try(Connection observer=openApprovedConnection()) {
-                    distinct(a,observer); begin(observer);
-                    try { assertEquals(before,state(observer,"users"),"Timeout full rollback"); }
-                    finally { observer.rollback(); }
+                assertTrue(done(future));
+                a.rollback();
+                try (Connection observer = openApprovedConnection()) {
+                    distinct(a, observer);
+                    begin(observer);
+                    try {
+                        var after = state(observer, "users");
+                        assertEquals(before, after, "Timeout full rollback");
+                        session.emit("CASE_ID=" + caseId + " USERS_STATE_SHA256=" + after + " UNCHANGED=PASS");
+                    } catch (Exception | AssertionError failure) {
+                        stopC07(failure);
+                        throw failure;
+                    } finally {
+                        observer.rollback();
+                    }
                 }
-                txEvidence("T19_TIMEOUT","FULL_ROLLBACK_NO_RETRY",start);
-            } finally { try { a.rollback(); } finally { stopWorkers(executor); } }
+                txEvidence("T19_TIMEOUT", "FULL_ROLLBACK_NO_RETRY", start);
+            } catch (Exception | AssertionError failure) {
+                stopC07(failure);
+                throw failure;
+            } finally {
+                a.rollback();
+            }
         }
     }
-    private int deadlockWorker(long first,long second,java.util.concurrent.CountDownLatch barrier,
+
+    private int deadlockWorker(long first, long second, java.util.concurrent.CountDownLatch barrier,
             java.util.concurrent.ConcurrentLinkedQueue<Long> ids) throws Exception {
-        try (Connection c=openApprovedConnection()) {
+        try (Connection c = openApprovedConnection()) {
             begin(c);
             try {
                 ids.add(connectionId(c));
-                assertEquals(1,update(c,"UPDATE users SET version=version+1 WHERE id=?",first));
-                barrier.countDown(); await(barrier);
-                try { lockUser(c,second); return 0; }
-                catch(SQLException ex) {
-                    assertEquals(1213,ex.getErrorCode()); assertEquals("40001",safeState(ex),"Deadlock SQLState");
-                    System.out.printf("RUN_ID=%s CASE=T19_DEADLOCK CODE=%d SQLSTATE=%s%n",runId,ex.getErrorCode(),safeState(ex));
+                assertEquals(1, update(c, C07DatabaseEntry.LOCK_UPDATE, first));
+                barrier.countDown();
+                await(barrier);
+                long waiting = System.nanoTime();
+                try {
+                    lockUser(c, second);
+                    return 0;
+                } catch (SQLException ex) {
+                    assertEquals(1213, ex.getErrorCode());
+                    assertEquals("40001", safeState(ex), "Deadlock SQLState");
                     return ex.getErrorCode();
+                } finally {
+                    session.emit("CASE_ID=t19Deadlock LOCK_CALL_MS=" + (System.nanoTime() - waiting) / 1_000_000);
                 }
-            } finally { c.rollback(); }
+            } catch (Exception | AssertionError failure) {
+                stopC07(failure);
+                throw failure;
+            } finally {
+                c.rollback();
+            }
         }
     }
+
     @Test @org.junit.jupiter.api.Timeout(30)
     void t19Deadlock() throws Exception {
-        long start=System.nanoTime(); Fixture f=fixture(false);
-        var executor=java.util.concurrent.Executors.newFixedThreadPool(2);
-        var barrier=new java.util.concurrent.CountDownLatch(2);
-        var ids=new java.util.concurrent.ConcurrentLinkedQueue<Long>();
-        try(Connection observer=openApprovedConnection()) {
+        String caseId = "t19Deadlock";
+        var scope = requireC07(caseId);
+        long start = System.nanoTime();
+        Fixture f = fixture(false, caseId);
+        var barrier = new java.util.concurrent.CountDownLatch(2);
+        var ids = new java.util.concurrent.ConcurrentLinkedQueue<Long>();
+        try (Connection observer = openApprovedConnection()) {
             begin(observer);
             try {
-                var before=state(observer,"users"); observer.rollback();
-                var a=executor.submit(()->deadlockWorker(f.u(),f.other(),barrier,ids));
-                var b=executor.submit(()->deadlockWorker(f.other(),f.u(),barrier,ids));
-                int x=done(a), y=done(b);
-                assertTrue((x==1213 && y==0)||(x==0 && y==1213));
-                assertEquals(2,Set.copyOf(ids).size()); assertTrue(!ids.contains(connectionId(observer)));
-                assertEquals(before,state(observer,"users"),"Deadlock full rollback");
-                txEvidence("T19_DEADLOCK","FULL_ROLLBACK_NO_RETRY",start);
-            } finally { try { observer.rollback(); } finally { stopWorkers(executor); } }
+                var before = state(observer, "users");
+                observer.rollback();
+                var a = scope.submit(C07DatabaseEntry.Role.DEADLOCK_A, () -> deadlockWorker(f.u(), f.other(), barrier, ids));
+                var b = scope.submit(C07DatabaseEntry.Role.DEADLOCK_B, () -> deadlockWorker(f.other(), f.u(), barrier, ids));
+                int x = done(a), y = done(b);
+                assertTrue((x == 1213 && y == 0) || (x == 0 && y == 1213));
+                assertEquals(2, Set.copyOf(ids).size());
+                assertTrue(!ids.contains(connectionId(observer)));
+                var after = state(observer, "users");
+                assertEquals(before, after, "Deadlock full rollback");
+                session.emit("CASE_ID=" + caseId + " USERS_STATE_SHA256=" + after + " UNCHANGED=PASS");
+                txEvidence("T19_DEADLOCK", "FULL_ROLLBACK_NO_RETRY", start);
+            } catch (Exception | AssertionError failure) {
+                stopC07(failure);
+                throw failure;
+            } finally {
+                observer.rollback();
+            }
         }
     }
 
@@ -1023,8 +1513,10 @@ class FoundationDatabaseIT {
             valid(c,"attendance",change(b,"schedule_source","CORRECTION","scheduled_start_time","00:00:00","scheduled_end_time","00:00:00"));
             var absent=change(b,"attendance_type","ABSENT","actual_start_at_epoch_s",null,"start_method",null);
             invalidNamed(c,"T09_ABSENT_METHOD","attendance",change(absent,"start_method","MANUAL"),"chk_attendance_actual_shape",4025);
-            invalidNamed(c,"T09_ABSENT_END","attendance",change(absent,"actual_end_at_epoch_s",NOW/1000),"UNSPECIFIED",4025);
-            invalidNamed(c,"T09_END_ONLY","attendance",change(b,"actual_start_at_epoch_s",null,"start_method",null,"actual_end_at_epoch_s",NOW/1000,"end_method","MANUAL"),"UNSPECIFIED",4025);
+            // An end without a start violates both the shape and the ordering constraints.
+            String endWithoutStart = "chk_attendance_actual_shape|chk_attendance_actual_order";
+            invalidNamed(c,"T09_ABSENT_END","attendance",change(absent,"actual_end_at_epoch_s",NOW/1000),endWithoutStart,4025);
+            invalidNamed(c,"T09_END_ONLY","attendance",change(b,"actual_start_at_epoch_s",null,"start_method",null,"actual_end_at_epoch_s",NOW/1000,"end_method","MANUAL"),endWithoutStart,4025);
             invalidNamed(c,"T09_START_METHOD_NULL","attendance",change(b,"start_method",null),"chk_attendance_actual_shape",4025);
             invalidNamed(c,"T09_END_METHOD_WITHOUT_END","attendance",change(b,"end_method","MANUAL"),"chk_attendance_actual_shape",4025);
             invalidNamed(c,"T09_END_METHOD_BAD","attendance",change(b,"actual_end_at_epoch_s",NOW/1000,"end_method","BAD"),"chk_attendance_end_method",4025);
@@ -1036,7 +1528,8 @@ class FoundationDatabaseIT {
             invalidNamed(c,"T09_SCHEDULE_START_SECONDS","attendance",change(b,"schedule_source","BASE","scheduled_start_time","12:00:01"),"chk_attendance_scheduled_start_time",4025);
             invalidNamed(c,"T09_SCHEDULE_END_SECONDS","attendance",change(b,"schedule_source","BASE","scheduled_end_time","12:00:01"),"chk_attendance_scheduled_end_time",4025);
             invalidNamed(c,"T09_SCHEDULE_REVERSE","attendance",change(b,"schedule_source","BASE","scheduled_start_time","12:00:00","scheduled_end_time","11:59:00"),"chk_attendance_time_order",4025);
-            invalidNamed(c,"T09_DELETE_FLAG","attendance",change(b,"is_deleted",2),"UNSPECIFIED",4025);
+            invalidNamed(c,"T09_DELETE_FLAG","attendance",change(b,"is_deleted",2),
+                    "chk_attendance_is_deleted|chk_attendance_delete_fields",4025);
             invalidNamed(c,"T09_ACTIVE_DELETE_DATE","attendance",change(b,"deleted_at_epoch_ms",NOW),"chk_attendance_delete_fields",4025);
             invalidNamed(c,"T09_DELETED_MISSING_STAFF","attendance",change(b,"is_deleted",1,"deleted_at_epoch_ms",NOW),"chk_attendance_delete_fields",4025);
             long a=insert(c,"attendance",b);
@@ -1083,9 +1576,10 @@ class FoundationDatabaseIT {
             invalidNamed(c,"T10_NAME_SUPPLEMENTARY_101","users",change(urow,"name",supplementary.repeat(101)),"N/A",1406);
             invalidNamed(c,"T10_KANA_SUPPLEMENTARY_101","users",change(urow,"name_kana",supplementary.repeat(101)),"N/A",1406);
             valid(c,"users",change(urow,"name_kana",null,"enrollment_end_date",null));
+            valid(c,"users",change(urow,"name","Synthetic trailing "));
             var stRow=staff();
             // Strict conversion may reject at character conversion or at the CHECK; silent acceptance fails.
-            invalidNamed(c,"T10_LOGIN_NON_ASCII","staff",change(stRow,"login_id","it-\u3042"),"UNSPECIFIED",1366,4025);
+            invalidNamed(c,"T10_LOGIN_NON_ASCII","staff",change(stRow,"login_id","it-\u3042"),"chk_staff_login_id",1366,4025);
             long u=insert(c,"users",urow), st=insert(c,"staff",stRow);
             var terminalRow=terminal(st);
             valid(c,"terminals",change(terminalRow,"token_hash","a".repeat(64)));
@@ -1095,8 +1589,10 @@ class FoundationDatabaseIT {
             var qrRow=qr(u,st);
             valid(c,"qr_credentials",change(qrRow,"token_hash","b".repeat(64)));
             invalidNamed(c,"T10_QR_HASH_UPPER","qr_credentials",change(qrRow,"token_hash","B".repeat(64)),"chk_qr_credentials_token_hash",4025);
-            invalidNamed(c,"T10_QR_HASH_NON_ASCII","qr_credentials",change(qrRow,"token_hash","b".repeat(63)+"\u3042"),"UNSPECIFIED",1366,4025);
+            invalidNamed(c,"T10_QR_HASH_NON_ASCII","qr_credentials",change(qrRow,"token_hash","b".repeat(63)+"\u3042"),"chk_qr_credentials_token_hash",1366,4025);
             var att=attendance(u);
+            // Database TIME(0) representation check; Service-level acceptance is a separate concern.
+            valid(c,"attendance",change(att,"schedule_source","BASE","scheduled_start_time","23:59:00.999999"));
             valid(c,"attendance",change(att,"note",null));
             valid(c,"attendance",change(att,"note",supplementary.repeat(500)));
             invalidNamed(c,"T10_NOTE_SUPPLEMENTARY_501","attendance",change(att,"note",supplementary.repeat(501)),"N/A",1406);
