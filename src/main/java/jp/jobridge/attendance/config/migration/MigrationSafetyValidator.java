@@ -10,6 +10,7 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.Set;
+import jp.jobridge.attendance.config.DatabaseEnvironment;
 
 final class MigrationSafetyValidator {
     static final String LOCATION = "classpath:db/migration";
@@ -46,8 +47,13 @@ final class MigrationSafetyValidator {
 
     // Candidate input checks are not permission to connect.
     static void checkInput(Target target, String url, String user, String password) {
-        if (target == null || !target.url().equals(url) || !target.user.equals(user)
-                || password == null || password.isBlank()) {
+        checkInput(target, url, user, password, DatabaseEnvironment.HOME);
+    }
+
+    static void checkInput(Target target, String url, String user, String password, DatabaseEnvironment environment) {
+        if (target == null || environment == null || (environment == DatabaseEnvironment.SCHOOL && target != Target.TEST)
+                || !(environment == DatabaseEnvironment.HOME ? target.url() : environment.url("test")).equals(url)
+                || !target.user.equals(user) || password == null || password.isBlank()) {
             throw rejected("MIGRATION_INPUT_NOT_ALLOWED");
         }
     }

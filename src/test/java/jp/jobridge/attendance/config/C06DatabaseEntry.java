@@ -40,6 +40,9 @@ public final class C06DatabaseEntry {
     private static final String DATADIR = "C:\\dev\\codex\\mariadb-isolated\\data\\";
     private static final DatabaseSessionValidator.Expected EXPECTED = new DatabaseSessionValidator.Expected(
             VERSION, "jobridge_attendance_test", USER + "@localhost", DATADIR, DatabaseSessionValidator.SQL_MODES);
+    private static final DatabaseSessionValidator.Expected SCHOOL_EXPECTED = new DatabaseSessionValidator.Expected(
+            DatabaseEnvironment.SCHOOL_VERSION, "jobridge_attendance_test", USER + "@localhost",
+            DatabaseEnvironment.SCHOOL_DATADIR, DatabaseSessionValidator.SQL_MODES, DatabaseEnvironment.SCHOOL);
 
     private C06DatabaseEntry() { }
 
@@ -74,8 +77,13 @@ public final class C06DatabaseEntry {
         char[] password = null;
         String entry = c07 ? "C07" : "C06";
         String approval = c07 ? C07DatabaseEntry.APPROVAL : APPROVAL;
+        boolean school = args != null && args.length == 3 && "--environment=school".equals(args[2]);
+        String[] baseArgs = school ? Arrays.copyOf(args, 2) : args;
+        var expected = school ? SCHOOL_EXPECTED : EXPECTED;
+        if (school) approval = c07 ? "APPROVE SCHOOL C07 T17-T19 TEST C06 RETAINED EXCLUSIVE"
+                : "APPROVE SCHOOL C06 T08-T16 TEST EMPTY EXCLUSIVE";
         try {
-            if (!(c07 ? C07DatabaseEntry.matchesArguments(args) : Arrays.equals(args, ARGS))) {
+            if (!(c07 ? C07DatabaseEntry.matchesArguments(baseArgs) : Arrays.equals(baseArgs, ARGS))) {
                 return reject(evidence, entry, "ARGUMENTS");
             }
             if (terminal == null) return reject(evidence, entry, "CONSOLE_REQUIRED");
@@ -83,8 +91,11 @@ public final class C06DatabaseEntry {
             if (runId == null || !(c07 ? C07DatabaseEntry.matchesRunId(runId) : RUN_ID.matcher(runId).matches())) {
                 return reject(evidence, entry, "RUN_ID");
             }
-            if (!VERSION.equals(terminal.line("Administrator-verified MariaDB version: "))
-                    || !DATADIR.equals(terminal.line("Administrator-verified datadir: "))) {
+            if (!expected.version().equals(terminal.line("Administrator-verified MariaDB version: "))) {
+                return reject(evidence, entry, "TARGET");
+            }
+            String directory = terminal.line("Administrator-verified datadir: ");
+            if (!(school ? DatabaseEnvironment.SCHOOL.matchesSchoolDirectory(directory) : DATADIR.equals(directory))) {
                 return reject(evidence, entry, "TARGET");
             }
             if (!approval.equals(terminal.line("Enter " + approval + ": "))) {
@@ -93,7 +104,7 @@ public final class C06DatabaseEntry {
             Driver approved = driver.get();
             password = terminal.password();
             if (password == null || password.length == 0) return reject(evidence, entry, "PASSWORD_REQUIRED");
-            var session = new Session(approved, password, runId, evidence, c07);
+            var session = new Session(approved, password, runId, evidence, c07, expected);
             return c07 ? C07DatabaseEntry.run(session) : run(session);
         } catch (RuntimeException | LinkageError failure) {
             String reason = c07 && failure instanceof LinkageError ? "ENTRY_LINKAGE" : "ENTRY_STOPPED";
@@ -240,6 +251,7 @@ public final class C06DatabaseEntry {
         private final AtomicBoolean c07FirstFailure = new AtomicBoolean();
         private final Set<Loan> loans = java.util.concurrent.ConcurrentHashMap.newKeySet();
         private final boolean c07;
+        private final DatabaseSessionValidator.Expected expectedSession;
         private final java.util.concurrent.Semaphore c07Slots = new java.util.concurrent.Semaphore(3);
         private volatile C07DatabaseEntry.Scope c07Scope;
         private final java.util.Map<String, Set<Long>> c07Generated = new java.util.HashMap<>();
@@ -254,11 +266,17 @@ public final class C06DatabaseEntry {
         }
 
         private Session(Driver driver, char[] password, String runId, Consumer<String> evidence, boolean c07) {
+            this(driver, password, runId, evidence, c07, EXPECTED);
+        }
+
+        private Session(Driver driver, char[] password, String runId, Consumer<String> evidence, boolean c07,
+                DatabaseSessionValidator.Expected expectedSession) {
             this.driver = driver;
             this.password = password;
             this.c07 = c07;
             this.runId = runId;
             this.evidence = evidence;
+            this.expectedSession = expectedSession;
         }
 
         String runId() { return runId; }
@@ -380,11 +398,12 @@ public final class C06DatabaseEntry {
             Loan loan = null;
             try {
                 check();
-                Connection raw = driver.connect(URL, properties);
+                Connection raw = driver.connect(expectedSession.environment() == DatabaseEnvironment.HOME
+                        ? URL : DatabaseEnvironment.SCHOOL.url("test"), properties);
                 if (raw == null) throw deny("C06_CONNECT");
                 loan = new Loan(this, raw, access);
                 loans.add(loan);
-                new DatabaseSessionValidator().initialize(raw, EXPECTED, this::check);
+                new DatabaseSessionValidator().initialize(raw, expectedSession, this::check);
                 Connection guarded = loan.wrapper();
                 loan.id = FoundationDatabaseIT.connectionId(guarded);
                 if (loan.id <= 0) throw deny("C06_CONNECTION_ID");
@@ -575,7 +594,7 @@ public final class C06DatabaseEntry {
         private void validate() throws SQLException {
             try {
                 session.check();
-                new DatabaseSessionValidator().validateMigrationLoan(raw, EXPECTED, !transaction, session::check);
+                new DatabaseSessionValidator().validateMigrationLoan(raw, session.expectedSession, !transaction, session::check);
             } catch (SQLException | RuntimeException failure) {
                 if (access != null) session.c07Failure("SESSION_BOUNDARY", failure);
                 throw session.deny("C06_SESSION");

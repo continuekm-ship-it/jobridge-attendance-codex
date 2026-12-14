@@ -67,24 +67,19 @@ class FoundationDatabaseIT {
     private static final long NOW = 1764547200000L;
     private static final String DAY = "2026-01-15";
     private static final String JSON = "{\"schemaVersion\":1}";
-    private final C06DatabaseEntry.Session session;
-    private final String runId;
+    private C06DatabaseEntry.Session session;
+    private String runId;
     private final Set<String> keyCoverage = new HashSet<>();
     private Map<String, String> c06Retained;
     private static final Map<String, Set<Long>> C06_IDS = Map.of(
             "users", Set.of(31L, 32L, 33L, 34L, 35L), "staff", Set.of(28L, 29L), "attendance", Set.of(34L));
 
-    FoundationDatabaseIT() {
-        this(null);
-    }
-
-    private FoundationDatabaseIT(C06DatabaseEntry.Session session) {
-        this.session = session;
-        this.runId = session == null ? null : session.runId();
-    }
-
     static FoundationDatabaseIT scoped(C06DatabaseEntry.Session session) {
-        return new FoundationDatabaseIT(Objects.requireNonNull(session));
+        Objects.requireNonNull(session);
+        var trial = new FoundationDatabaseIT();
+        trial.session = session;
+        trial.runId = session.runId();
+        return trial;
     }
 
     @BeforeEach

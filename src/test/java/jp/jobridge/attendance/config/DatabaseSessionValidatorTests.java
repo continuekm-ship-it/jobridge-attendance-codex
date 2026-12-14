@@ -41,6 +41,62 @@ class DatabaseSessionValidatorTests {
         }
     }
 
+    private static final DatabaseSessionValidator.Expected SCHOOL = new DatabaseSessionValidator.Expected(
+            DatabaseEnvironment.SCHOOL_VERSION, "jobridge_attendance_test", "jobridge_test_app@localhost",
+            DatabaseEnvironment.SCHOOL_DATADIR, DatabaseSessionValidator.SQL_MODES, DatabaseEnvironment.SCHOOL);
+
+    private static Fixture schoolFixture() throws SQLException {
+        var f = new Fixture();
+        when(f.rows.getString(1)).thenReturn(SCHOOL.version());
+        when(f.rows.getString(2)).thenReturn("3306");
+        when(f.rows.getString(3)).thenReturn(SCHOOL.schema());
+        when(f.rows.getString(4)).thenReturn(SCHOOL.account());
+        when(f.rows.getString(5)).thenReturn("C:/xampp/mysql/data/");
+        return f;
+    }
+
+    @Test
+    void schoolInitializesOnlyAfterIdentityAndRechecksAllSettings() throws SQLException {
+        var f = schoolFixture();
+        var initialized = schoolFixture();
+        // Model separate query results: the first inspection does not read these three columns.
+        when(f.statement.executeQuery(anyString())).thenReturn(f.rows, initialized.rows);
+        when(f.rows.getString(9)).thenReturn("NO_ZERO_DATE,NO_ZERO_IN_DATE,NO_ENGINE_SUBSTITUTION");
+        when(f.rows.getString(14)).thenReturn("SYSTEM");
+        when(f.rows.getString(16)).thenReturn("50");
+        new DatabaseSessionValidator().initialize(f.connection, SCHOOL);
+        var order = inOrder(f.statement, f.rows, initialized.rows);
+        order.verify(f.statement).executeQuery(anyString());
+        order.verify(f.rows).getString(5);
+        order.verify(f.statement).executeUpdate(DatabaseSessionValidator.SCHOOL_TIME_ZONE_SQL);
+        order.verify(f.statement).executeUpdate(DatabaseSessionValidator.SCHOOL_LOCK_SQL);
+        order.verify(f.statement).executeUpdate(DatabaseSessionValidator.INITIALIZE_SQL);
+        order.verify(f.statement).executeQuery(anyString());
+        order.verify(initialized.rows).getString(9);
+        order.verify(initialized.rows).getString(14);
+        order.verify(initialized.rows).getString(16);
+    }
+
+    @Test
+    void schoolMismatchOrFailedInitializationNeverAdvances() throws SQLException {
+        var f = schoolFixture();
+        when(f.rows.getString(5)).thenReturn("C:/xampp/mysql/data/other/");
+        assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> new DatabaseSessionValidator().initialize(f.connection, SCHOOL));
+        verify(f.statement, never()).executeUpdate(anyString());
+        var g = schoolFixture();
+        when(g.statement.executeUpdate(DatabaseSessionValidator.SCHOOL_LOCK_SQL)).thenThrow(new SQLException());
+        assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> new DatabaseSessionValidator().initialize(g.connection, SCHOOL));
+        verify(g.statement, never()).executeUpdate(DatabaseSessionValidator.INITIALIZE_SQL);
+        verify(g.statement).executeQuery(anyString());
+        var k = schoolFixture();
+        when(k.rows.next()).thenReturn(true, false, true, false);
+        when(k.rows.getString(16)).thenReturn("50");
+        assertEquals("LOCK_TIMEOUT", assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> new DatabaseSessionValidator().initialize(k.connection, SCHOOL)).getMessage());
+    }
+
     @Test
     void initializesOnceBetweenTwoInspectionsAndAcceptsUnorderedModes() throws SQLException {
         var f = new Fixture();

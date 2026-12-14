@@ -99,6 +99,15 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
 
     static final class Stop {
         enum Admission { CONNECT, HANDOFF, OTHER }
+
+        static final class Retired extends SQLException {
+            Retired() { super("C05_MIGRATION_CLOSING"); }
+        }
+
+        static boolean isRetirementCancellation(Throwable failure) {
+            return failure instanceof Retired
+                    || failure instanceof DatabaseSessionValidator.Rejected rejected && rejected.retired();
+        }
         private String reason;
         private boolean retiring;
         private boolean releaseFailure;
@@ -165,6 +174,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
         }
         synchronized boolean stopped() { return reason != null; }
         synchronized SQLException rejection() {
+            if (retiring && reason == null) return new Retired();
             return new SQLException(reason == null ? "C05_MIGRATION_CLOSING" : reason);
         }
         synchronized void requireRunning() throws SQLException {
@@ -322,7 +332,7 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                 return connection;
             }
         } catch (SQLException | RuntimeException failure) {
-            if (c05Migration) {
+            if (c05Migration && !Stop.isRetirementCancellation(failure)) {
                 var phase = protectLoan ? C05Phase.LOAN : C05Phase.PHYSICAL_INITIALIZE;
                 if (failure instanceof DatabaseSessionValidator.Rejected) {
                     stop.migrationFailure(phase, C05Jdbc.GET_CONNECTION, C05Sql.SESSION_CHECK, failure);

@@ -93,12 +93,20 @@ final class DatabaseConnectionValidator {
     }
 
     static void validateConnection(AllowedConnection allowed, String url, String username, String password) {
-        require(allowed != null && hasText(allowed.url()) && hasText(allowed.username()),
+        validateConnection(allowed, url, username, password, DatabaseEnvironment.HOME);
+    }
+
+    static void validateConnection(AllowedConnection allowed, String url, String username, String password,
+            DatabaseEnvironment environment) {
+        require(allowed != null && hasText(allowed.url()) && hasText(allowed.username()) && environment != null,
                 Reason.POLICY_UNAPPROVED);
         require(hasText(url) && hasText(username) && hasText(password), Reason.MISSING_CONNECTION_SETTING);
-        require(allowed.url().equals(url) && LOOPBACK_URL.matcher(url).matches(), Reason.URL_NOT_ALLOWED);
+        boolean validUrl = environment == DatabaseEnvironment.HOME ? LOOPBACK_URL.matcher(url).matches()
+                : DatabaseEnvironment.SCHOOL.url("test").equals(url);
+        require(allowed.url().equals(url) && validUrl, Reason.URL_NOT_ALLOWED);
         require(allowed.username().equals(username) && username.codePoints().noneMatch(Character::isWhitespace)
-                && !"root".equalsIgnoreCase(username) && !username.equals(allowed.migrationUsername()),
+                && !"root".equalsIgnoreCase(username) && !username.equals(allowed.migrationUsername())
+                && (environment == DatabaseEnvironment.HOME || "jobridge_test_migrator".equals(username)),
                 Reason.USERNAME_NOT_ALLOWED);
     }
 

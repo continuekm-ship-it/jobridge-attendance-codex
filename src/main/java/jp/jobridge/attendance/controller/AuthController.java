@@ -47,7 +47,7 @@ public final class AuthController {
             HttpServletResponse response, Model model) {
         try {
             var authentication = provider.authenticate(
-                    UsernamePasswordAuthenticationToken.unauthenticated(loginId, password));
+                    UsernamePasswordAuthenticationToken.unauthenticated(loginId, password), request.getRemoteAddr());
             var principal = (StaffPrincipal) authentication.getPrincipal();
             request.getSession();
             request.changeSessionId();
@@ -77,7 +77,7 @@ public final class AuthController {
             @RequestParam(required = false) String newPassword,
             @RequestParam(required = false) String confirmation, HttpServletRequest request,
             HttpServletResponse response, Model model) {
-        Status status = passwords.change(principal(), currentPassword, newPassword, confirmation);
+        Status status = passwords.change(principal(), currentPassword, newPassword, confirmation, request.getRemoteAddr());
         if (status == Status.SUCCESS || status == Status.COMMIT_UNKNOWN) {
             SessionValidationFilter.close(request, sessions);
         }

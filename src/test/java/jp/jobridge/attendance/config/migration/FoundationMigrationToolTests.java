@@ -35,7 +35,121 @@ import jp.jobridge.attendance.config.migration.MigrationSafetyValidator.Target;
 
 class FoundationMigrationToolTests {
     @ParameterizedTest
-    @ValueSource(strings = {"T06_ONLY", "T06_T07", "WARNING_CHAIN", "WSREP_ABSENT"})
+    @ValueSource(strings = {"OK", "NO_T07", "BAD_HISTORY"})
+    @Timeout(25)
+    void schoolResumeThroughRealFlywayWithExistingFixture(String scenario) throws SQLException {
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verifier = C05MigrationVerification.load(resources);
+        var fixture = new FlywayJdbc("SCHOOL_RESUME_" + scenario, C05MigrationVerificationTests.fixture(verifier));
+        var driver = mock(Driver.class);
+        String url = jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL.url("test");
+        when(driver.connect(eq(url), any())).thenAnswer(ignored -> fixture.open());
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.4.32-MariaDB", "C:/xampp/mysql/data/",
+                "APPROVE SCHOOL C05 RESUME EXISTING FIVE PRESERVED", "NO_T07".equals(scenario) ? "" : "APPROVE SCHOOL C05 T07");
+        var password = "fixture-only".toCharArray();
+        when(terminal.password()).thenReturn(password);
+        java.util.function.Supplier<FoundationMigrationTool.EntryResult> run = () -> FoundationMigrationTool.runEntry(
+                new String[]{"--c05-resume", "--target=test", "--environment=school"}, terminal,
+                () -> new FoundationMigrationTool.EntryPreparation(resources, verifier, driver));
+        if ("BAD_HISTORY".equals(scenario)) assertThrows(IllegalStateException.class, run::get);
+        else assertEquals(new FoundationMigrationTool.EntryResult(0, "NO_T07".equals(scenario) ? null : 0), run.get());
+        assertArrayEquals(new char[password.length], password);
+        assertEquals(0, fixture.emptyReads.get());
+        assertEquals(0, fixture.historyCreates.get());
+        assertEquals(0, fixture.historyIndexes.get());
+        assertEquals(0, fixture.businessDdl.get());
+        assertEquals(5, fixture.history.size());
+        assertEquals("OK".equals(scenario) ? 3 : 1, fixture.snapshotReads.get());
+        if ("OK".equals(scenario)) assertTrue(fixture.explicitValidateReads.get() > 0);
+        else assertEquals(0, fixture.lockReleases.get());
+        assertTrue(fixture.issuedConnections.stream().allMatch(AtomicBoolean::get));
+        verify(driver, never()).connect(eq(Target.TEST.url()), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HOME", "DEV", "EXTRA", "BAD_VERSION", "BAD_DIRECTORY", "OLD_APPROVAL", "NO_APPROVAL"})
+    void schoolResumeRejectsBeforeCredentialOrConnection(String scenario) {
+        String[] args = switch (scenario) {
+            case "HOME" -> new String[]{"--c05-resume", "--target=test"};
+            case "DEV" -> new String[]{"--c05-resume", "--target=dev", "--environment=school"};
+            case "EXTRA" -> new String[]{"--c05-resume", "--target=test", "--environment=school", "extra"};
+            default -> new String[]{"--c05-resume", "--target=test", "--environment=school"};
+        };
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("BAD_VERSION".equals(scenario) ? "10.11.20-MariaDB" : "10.4.32-MariaDB",
+                "BAD_DIRECTORY".equals(scenario) ? "C:/wrong/" : "C:/xampp/mysql/data/",
+                "OLD_APPROVAL".equals(scenario) ? "APPROVE SCHOOL C05 T06 EMPTY TEST PRESERVED" : "");
+        assertThrows(IllegalStateException.class, () -> FoundationMigrationTool.runEntry(args, terminal,
+                () -> { throw new AssertionError("preparation reached"); }));
+        verify(terminal, never()).password();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OK", "PENDING", "UNEXPECTED_STATE", "MISSING", "VALIDATE_FAIL"})
+    void resumeRequiresExactSuccessfulFlywayInventoryBeforeMigrate(String scenario) {
+        Flyway flyway = mock(Flyway.class);
+        var info = mock(org.flywaydb.core.api.MigrationInfoService.class);
+        var entry = mock(org.flywaydb.core.api.MigrationInfo.class);
+        when(entry.getState()).thenReturn("UNEXPECTED_STATE".equals(scenario)
+                ? org.flywaydb.core.api.MigrationState.FUTURE_SUCCESS : org.flywaydb.core.api.MigrationState.SUCCESS);
+        var all = new org.flywaydb.core.api.MigrationInfo["MISSING".equals(scenario) ? 4 : 5];
+        java.util.Arrays.fill(all, entry);
+        when(flyway.info()).thenReturn(info);
+        when(info.all()).thenReturn(all);
+        when(info.pending()).thenReturn("PENDING".equals(scenario)
+                ? new org.flywaydb.core.api.MigrationInfo[]{entry} : new org.flywaydb.core.api.MigrationInfo[0]);
+        if ("VALIDATE_FAIL".equals(scenario)) doThrow(new IllegalStateException("validation")).when(flyway).validate();
+        if ("OK".equals(scenario)) assertDoesNotThrow(() -> FoundationMigrationTool.requireNoPending(flyway));
+        else assertThrows(IllegalStateException.class, () -> FoundationMigrationTool.requireNoPending(flyway));
+        verify(flyway).validate();
+        verify(flyway, never()).migrate();
+        if ("VALIDATE_FAIL".equals(scenario)) verify(flyway, never()).info();
+    }
+
+    @org.junit.jupiter.api.Test
+    void schoolMigrationEntryIsExplicitAndUsesSchoolContract() {
+        String[] args = {"--c05-t06", "--target=test", "--environment=school"};
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.4.32-MariaDB", "C:/xampp/mysql/data/",
+                "APPROVE SCHOOL C05 T06 EMPTY TEST PRESERVED");
+        char[] password = "fixture-only".toCharArray();
+        when(terminal.password()).thenReturn(password);
+        var result = FoundationMigrationTool.runEntry(args, terminal,
+                () -> new FoundationMigrationTool.EntryPreparation(null, null, mock(Driver.class)),
+                (expectation, secret, prepared, console) -> {
+                    assertEquals(jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL, expectation.environment());
+                    assertEquals("10.4.32-MariaDB", expectation.version());
+                    return new FoundationMigrationTool.EntryResult(5, null);
+                });
+        assertEquals(5, result.firstApplied());
+        assertArrayEquals(new char[password.length], password);
+        var env = jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL;
+        assertDoesNotThrow(() -> MigrationSafetyValidator.checkInput(Target.TEST, env.url("test"), Target.TEST.user,
+                "fixture-only", env));
+        assertThrows(IllegalStateException.class, () -> MigrationSafetyValidator.checkInput(Target.DEV,
+                env.url("dev"), Target.DEV.user, "fixture-only", env));
+        assertThrows(IllegalStateException.class, () -> MigrationSafetyValidator.checkInput(Target.TEST,
+                Target.TEST.url(), Target.TEST.user, "fixture-only", env));
+    }
+
+    @org.junit.jupiter.api.Test
+    void schoolMigrationRejectsHomeConfirmationBeforePreparingResources() {
+        String[] args = {"--c05-t06", "--target=test", "--environment=school"};
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.4.32-MariaDB", "C:/xampp/mysql/data/",
+                "APPROVE C05 T06 BKP-C05-PRE");
+        assertEquals("C05_T06_NOT_APPROVED", assertThrows(IllegalStateException.class,
+                () -> FoundationMigrationTool.runEntry(args, terminal, () -> { throw new AssertionError(); })).getMessage());
+        verify(terminal, never()).password();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"T06_ONLY", "T06_T07", "WARNING_CHAIN", "WSREP_ABSENT", "SCHOOL_T06_T07"})
     @Timeout(25)
     @ExtendWith(OutputCaptureExtension.class)
     void realC05EntryMigratesAndValidatesWithFakeJdbc(String scenario, CapturedOutput output) throws SQLException {
@@ -43,11 +157,26 @@ class FoundationMigrationToolTests {
         var verifier = C05MigrationVerification.load(resources);
         var fixture = new FlywayJdbc(scenario, C05MigrationVerificationTests.fixture(verifier));
         var driver = mock(Driver.class);
-        when(driver.connect(eq(Target.TEST.url()), any())).thenAnswer(ignored -> fixture.open());
+        boolean school = "SCHOOL_T06_T07".equals(scenario);
+        String url = school ? jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL.url("test") : Target.TEST.url();
+        when(driver.connect(eq(url), any())).thenAnswer(ignored -> fixture.open());
         var password = "fixture-only".toCharArray();
         boolean approveT07 = !"T06_ONLY".equals(scenario);
-        var terminal = approvedTerminal(password, approveT07);
-        var result = runC05Entry(terminal, resources, verifier, driver);
+        FoundationMigrationTool.EntryResult result;
+        if (school) {
+            var terminal = mock(FoundationMigrationTool.Terminal.class);
+            when(terminal.isTerminal()).thenReturn(true);
+            when(terminal.line(anyString())).thenReturn("10.4.32-MariaDB", "C:/xampp/mysql/data/",
+                    "APPROVE SCHOOL C05 T06 EMPTY TEST PRESERVED", "APPROVE SCHOOL C05 T07");
+            when(terminal.password()).thenReturn(password);
+            result = FoundationMigrationTool.runEntry(new String[]{"--c05-t06", "--target=test", "--environment=school"},
+                    terminal, () -> new FoundationMigrationTool.EntryPreparation(resources, verifier, driver));
+            verify(driver, atLeastOnce()).connect(eq(url), any());
+            verify(driver, never()).connect(eq(Target.TEST.url()), any());
+        } else {
+            var terminal = approvedTerminal(password, approveT07);
+            result = runC05Entry(terminal, resources, verifier, driver);
+        }
 
         assertEquals(new FoundationMigrationTool.EntryResult(5, approveT07 ? 0 : null), result);
         assertArrayEquals(new char[password.length], password);
@@ -311,6 +440,74 @@ class FoundationMigrationToolTests {
         assertFalse(output.getAll().contains(fixture.diagnostic));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(15)
+    void c05RefillDuringShutdownDistinguishesCancellationFromDriverFailure(boolean driverFails) throws SQLException {
+        var fixture = new FlywayJdbc("READY");
+        var inspectionPending = new java.util.concurrent.CountDownLatch(1);
+        var retirementStarted = new java.util.concurrent.CountDownLatch(1);
+        var rows = mock(ResultSet.class);
+        var statement = mock(Statement.class);
+        when(statement.executeQuery(anyString())).thenAnswer(ignored -> {
+            inspectionPending.countDown();
+            assertTrue(retirementStarted.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            if (driverFails) throw new SQLException(fixture.diagnostic);
+            return rows;
+        });
+        Driver driver = mock(Driver.class);
+        var connections = new AtomicInteger();
+        when(driver.connect(eq(Target.TEST.url()), any())).thenAnswer(ignored -> {
+            var connection = fixture.open();
+            if (connections.incrementAndGet() > 1) {
+                when(connection.createStatement()).thenReturn(statement);
+            }
+            return connection;
+        });
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(com.zaxxer.hikari.HikariDataSource.class);
+        var previousLevel = logger.getLevel();
+        var listener = new ch.qos.logback.core.AppenderBase<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                if (event.getFormattedMessage().endsWith(" - Shutdown initiated...")) {
+                    retirementStarted.countDown();
+                }
+            }
+        };
+        var usedSource = new java.util.concurrent.atomic.AtomicReference<javax.sql.DataSource>();
+        var stub = input(driver);
+        var testInput = new FoundationMigrationTool.MigrationInput(stub.username(), stub.password(),
+                "jobridge_test_migrator@localhost", "10.11.20-MariaDB", stub.dataDirectory(), stub.sqlModes(), driver);
+        Runnable run = () -> FoundationMigrationTool.executeVerified("migrate", "test", testInput,
+                VerifiedMigrationResourceProvider::fromApplicationArtifact, (mode, target, source, resources) -> {
+                    usedSource.set(source);
+                    try (Connection loan = source.getConnection()) {
+                        assertFalse(loan.isClosed());
+                        assertTrue(inspectionPending.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                    } catch (SQLException | InterruptedException failure) {
+                        throw new AssertionError(failure);
+                    }
+                });
+        listener.start();
+        logger.addAppender(listener);
+        try {
+            logger.setLevel(ch.qos.logback.classic.Level.INFO);
+            if (driverFails) {
+                assertEquals("MIGRATION_FAILED", assertThrows(IllegalStateException.class, run::run).getMessage());
+            } else {
+                assertDoesNotThrow(run::run);
+            }
+        } finally {
+            logger.detachAppender(listener);
+            listener.stop();
+            logger.setLevel(previousLevel);
+        }
+        assertEquals(0, retirementStarted.getCount());
+        assertThrows(SQLException.class, usedSource.get()::getConnection);
+        verify(rows, never()).next();
+        verify(statement, never()).executeUpdate(anyString());
+        assertTrue(fixture.issuedConnections.stream().allMatch(AtomicBoolean::get));
+    }
+
     private static final class FlywayJdbc {
         private static final Pattern BUSINESS_TABLE = Pattern.compile("CREATE TABLE `([a-z0-9_]+)`\\s*\\(",
                 Pattern.CASE_INSENSITIVE);
@@ -339,7 +536,20 @@ class FoundationMigrationToolTests {
         FlywayJdbc(String scenario, C05MigrationVerification.Snapshot fixtureSnapshot) {
             this.scenario = scenario;
             this.fixtureSnapshot = fixtureSnapshot;
+            if (resumedFixture()) {
+                history.addAll(fixtureSnapshot.history());
+                fixtureSnapshot.rowCounts().keySet().forEach(businessTables::add);
+                if ("SCHOOL_RESUME_BAD_HISTORY".equals(scenario)) {
+                    var h = history.getFirst();
+                    history.set(0, new C05MigrationVerification.History(h.rank(), h.version(), h.description(),
+                            h.type(), h.script(), h.checksum() + 1, h.installedBy(), h.installedOn(), h.executionTime(), h.success()));
+                }
+            }
         }
+
+        private boolean resumedFixture() { return scenario.startsWith("SCHOOL_RESUME_"); }
+        private boolean schoolFixture() { return "SCHOOL_T06_T07".equals(scenario) || resumedFixture(); }
+        private boolean historyExists() { return resumedFixture() || historyCreates.get() > 0; }
 
         Connection open() throws SQLException {
             Connection connection = mock(Connection.class);
@@ -362,14 +572,16 @@ class FoundationMigrationToolTests {
             var metadata = mock(java.sql.DatabaseMetaData.class);
             when(connection.getMetaData()).thenReturn(metadata);
             when(metadata.getDatabaseProductName()).thenReturn("MariaDB");
-            when(metadata.getDatabaseProductVersion()).thenReturn("10.11.20-MariaDB");
+            boolean school = schoolFixture();
+            when(metadata.getDatabaseProductVersion()).thenReturn(school ? "10.4.32-MariaDB" : "10.11.20-MariaDB");
             when(metadata.getDatabaseMajorVersion()).thenReturn(10);
-            when(metadata.getDatabaseMinorVersion()).thenReturn(11);
+            when(metadata.getDatabaseMinorVersion()).thenReturn(school ? 4 : 11);
             when(metadata.getDriverName()).thenReturn("MariaDB Connector/J");
             when(metadata.getDriverVersion()).thenReturn("3.5.11");
-            when(metadata.getURL()).thenReturn(Target.TEST.url());
+            when(metadata.getURL()).thenReturn(school ? jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL.url("test")
+                    : Target.TEST.url());
             when(metadata.getTables(nullable(String.class), nullable(String.class), anyString(), nullable(String[].class)))
-                    .thenAnswer(ignored -> result(historyCreates.get() > 0, historyCreates.get(), null));
+                    .thenAnswer(ignored -> result(historyExists(), historyExists() ? 1 : 0, null));
             when(connection.createStatement()).thenAnswer(ignored -> {
                 Statement statement = mock(Statement.class);
                 var updateCount = new AtomicInteger(-1);
@@ -394,7 +606,7 @@ class FoundationMigrationToolTests {
                     if (fixtureSnapshot == null || sql.contains("@@global.datadir")) {
                         return inspection(autoCommit.get(), !"INITIALIZE".equals(scenario));
                     }
-                    boolean empty = historyCreates.get() == 0;
+                    boolean empty = !historyExists();
                     if (sql.contains("information_schema.TABLES")) {
                         (empty ? emptyReads : snapshotReads).incrementAndGet();
                         if ("PRECHECK".equals(scenario) || "PRECHECK_AND_CLOSE".equals(scenario)) {
@@ -496,7 +708,7 @@ class FoundationMigrationToolTests {
                 assertTrue(sql.contains("WHEN COUNT(*) = 1 AND MIN(CAST(VARIABLE_VALUE AS BINARY)) = 'ON' THEN 2"));
                 if ("WSREP_READ_ERROR".equals(scenario)) throw new SQLException(diagnostic, "HY000", 1193);
                 int state = switch (scenario) {
-                    case "WSREP_ABSENT" -> 0;
+                    case "WSREP_ABSENT", "SCHOOL_T06_T07", "SCHOOL_RESUME_OK", "SCHOOL_RESUME_NO_T07", "SCHOOL_RESUME_BAD_HISTORY" -> 0;
                     case "WSREP_ON" -> 2;
                     case "WSREP_INVALID" -> 3;
                     default -> 1;
@@ -507,7 +719,8 @@ class FoundationMigrationToolTests {
                 return row;
             }
             if (sql.equals("SELECT DATABASE()")) return result(true, 0, Target.TEST.schema);
-            if (sql.equals("SELECT VERSION()")) return result(true, 0, "10.11.20-MariaDB");
+            if (sql.equals("SELECT VERSION()")) return result(true, 0,
+                    schoolFixture() ? "10.4.32-MariaDB" : "10.11.20-MariaDB");
             if (sql.equals("SELECT SUBSTRING_INDEX(USER(),'@',1)")) return result(true, 0, Target.TEST.user);
             if (sql.equals("SELECT @@FOREIGN_KEY_CHECKS")) return result(true, 1, "1");
             if (sql.equals("SELECT @@GLOBAL.WSREP_ON")) {
@@ -574,11 +787,12 @@ class FoundationMigrationToolTests {
             return rows;
         }
 
-        private static ResultSet inspection(boolean autoCommit, boolean foreignKeys) throws SQLException {
+        private ResultSet inspection(boolean autoCommit, boolean foreignKeys) throws SQLException {
             ResultSet rows = mock(ResultSet.class);
             when(rows.next()).thenReturn(true, false);
-            String[] fields = {"10.11.20-MariaDB", "3307", Target.TEST.schema,
-                    "jobridge_test_migrator@localhost", "C:/fixture/", "InnoDB", foreignKeys ? "1" : "0", "1",
+            boolean school = schoolFixture();
+            String[] fields = {school ? "10.4.32-MariaDB" : "10.11.20-MariaDB", school ? "3306" : "3307", Target.TEST.schema,
+                    "jobridge_test_migrator@localhost", school ? "C:/xampp/mysql/data/" : "C:/fixture/", "InnoDB", foreignKeys ? "1" : "0", "1",
                     "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE",
                     "REPEATABLE-READ", "utf8mb4", "utf8mb4", "utf8mb4", "+09:00", autoCommit ? "1" : "0", "2", "1", "1"};
             when(rows.getString(anyInt())).thenAnswer(call -> fields[call.<Integer>getArgument(0) - 1]);

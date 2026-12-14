@@ -36,6 +36,27 @@ class C06DatabaseEntryTests {
             .filter(item -> "T14".equals(item.management())).findFirst().orElseThrow();
 
     @Test
+    void schoolRequiresItsOwnTargetAndConfirmationBeforeDriver() throws Exception {
+        String[] args = {ARGS[0], ARGS[1], "--environment=school"};
+        @SuppressWarnings("unchecked")
+        Supplier<Driver> driver = mock(Supplier.class);
+        var lines = new ArrayList<String>();
+        var old = terminal("C06-FAKE", VERSION, DATADIR, APPROVE);
+        assertFalse(entry(args, old, driver, lines));
+        var wrongApproval = terminal("C06-FAKE", DatabaseEnvironment.SCHOOL_VERSION,
+                DatabaseEnvironment.SCHOOL_DATADIR, APPROVE);
+        assertFalse(entry(args, wrongApproval, driver, lines));
+        verifyNoInteractions(driver);
+        verify(wrongApproval, never()).password();
+        var school = terminal("C06-FAKE", DatabaseEnvironment.SCHOOL_VERSION,
+                DatabaseEnvironment.SCHOOL_DATADIR, "APPROVE SCHOOL C06 T08-T16 TEST EMPTY EXCLUSIVE");
+        when(driver.get()).thenThrow(new IllegalStateException("fixture stops before any connection"));
+        assertFalse(entry(args, school, driver, lines));
+        verify(driver).get();
+        verify(school, never()).password();
+    }
+
+    @Test
     void ordinaryJUnitAndApplicationConnectionRemainFixedRefusals() {
         var ordinary = new FoundationDatabaseIT();
         assertThrows(IllegalStateException.class, ordinary::requireApprovedEnvironment);

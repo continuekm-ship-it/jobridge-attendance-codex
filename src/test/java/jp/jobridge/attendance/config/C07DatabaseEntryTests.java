@@ -98,6 +98,24 @@ class C07DatabaseEntryTests {
     }
 
     @Test
+    void schoolEntryRunsFixedFourTrialsThroughSchoolJdbcOnly() throws Exception {
+        var fake = new FakeJdbc("SCHOOL");
+        var terminal = mock(C06DatabaseEntry.Terminal.class);
+        when(terminal.line(anyString())).thenReturn(RUN, DatabaseEnvironment.SCHOOL_VERSION,
+                DatabaseEnvironment.SCHOOL_DATADIR, "APPROVE SCHOOL C07 T17-T19 TEST C06 RETAINED EXCLUSIVE");
+        char[] password = SECRET.toCharArray();
+        when(terminal.password()).thenReturn(password);
+        var evidence = new ArrayList<String>();
+        assertTrue(entry(new String[]{ARGS[0], ARGS[1], "--environment=school"}, terminal,
+                () -> fake.driver, evidence), () -> String.join("\n", evidence));
+        assertArrayEquals(new char[password.length], password);
+        assertEquals(6, fake.commits.get());
+        assertEquals(0, fake.live.get());
+        verify(fake.driver, atLeastOnce()).connect(eq(DatabaseEnvironment.SCHOOL.url("test")), any(Properties.class));
+        verify(fake.driver, never()).connect(eq(URL), any(Properties.class));
+    }
+
+    @Test
     void realGuardAndFixedFourTrialsRunThroughFakeJdbcWithSixCommits() throws Exception {
         var fake = new FakeJdbc("");
         var evidence = new ArrayList<String>();
@@ -445,7 +463,7 @@ class C07DatabaseEntryTests {
             for (long id : List.of(28L, 29L)) retained("staff", id);
             retained("attendance", 34L);
             when(driver.connect(anyString(), any(Properties.class))).thenAnswer(call -> {
-                assertEquals(URL, call.getArgument(0));
+                assertEquals("SCHOOL".equals(fault) ? DatabaseEnvironment.SCHOOL.url("test") : URL, call.getArgument(0));
                 Properties props = call.getArgument(1);
                 assertEquals("jobridge_test_app", props.getProperty("user"));
                 assertEquals("3000", props.getProperty("connectTimeout"));
@@ -483,10 +501,12 @@ class C07DatabaseEntryTests {
                     cursor.set(!previous);
                     return !previous;
                 });
-                when(f.rows.getString(1)).thenReturn(VERSION);
+                boolean school = "SCHOOL".equals(fault);
+                when(f.rows.getString(1)).thenReturn(school ? DatabaseEnvironment.SCHOOL_VERSION : VERSION);
+                if (school) when(f.rows.getString(2)).thenReturn("3306");
                 when(f.rows.getString(3)).thenReturn("jobridge_attendance_test");
                 when(f.rows.getString(4)).thenReturn(fault.equals("SESSION_TARGET") ? "root@localhost" : "jobridge_test_app@localhost");
-                when(f.rows.getString(5)).thenReturn(DATADIR);
+                when(f.rows.getString(5)).thenReturn(school ? DatabaseEnvironment.SCHOOL_DATADIR : DATADIR);
                 if (fault.equals("SESSION_MODE")) when(f.rows.getString(16)).thenReturn("0");
                 when(f.rows.getString(15)).thenAnswer(call -> auto.get() ? "1" : "0");
                 when(f.connection.getAutoCommit()).thenAnswer(call -> auto.get());

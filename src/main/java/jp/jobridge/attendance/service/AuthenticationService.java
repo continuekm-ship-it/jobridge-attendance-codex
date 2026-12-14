@@ -40,6 +40,10 @@ public final class AuthenticationService {
     }
 
     public AuthenticationResult authenticate(String login, String password) {
+        return authenticate(login, password, null);
+    }
+
+    public AuthenticationResult authenticate(String login, String password, String address) {
         if (input.validateLoginId(login) != StaffInputPolicy.Result.VALID
                 || passwords.validateLoginInput(password) != PasswordPolicy.Result.VALID) {
             return AuthenticationResult.of(Status.INVALID_INPUT);
@@ -52,11 +56,16 @@ public final class AuthenticationService {
             if (reason != null) {
                 hashes.matches(password, DUMMY_HASH);
                 if (account == null) unknown.recordFailure(login, now);
-                return AuthenticationResult.of(status(state.recordDeniedAttempt(reason,
-                        account == null ? null : account.id(), now), Status.AUTH_FAILED));
+                Long target = account == null ? null : account.id();
+                Outcome outcome = address == null ? state.recordDeniedAttempt(reason, target, now)
+                        : state.recordDeniedAttempt(reason, target, now, address);
+                return AuthenticationResult.of(status(outcome, Status.AUTH_FAILED));
             }
             boolean matched = hashes.matches(password, account.passwordHash());
-            var completion = state.completeLogin(account.id(), account.authVersion(), matched, clock.instant());
+            Instant completedAt = clock.instant();
+            var completion = address == null
+                    ? state.completeLogin(account.id(), account.authVersion(), matched, completedAt)
+                    : state.completeLogin(account.id(), account.authVersion(), matched, completedAt, address);
             if (matched && completion.outcome() == Outcome.SUCCESS && completion.principal() != null
                     && completion.principal().staffId() == account.id()
                     && completion.principal().authVersion() == account.authVersion()
@@ -95,8 +104,10 @@ public final class AuthenticationService {
             case SUCCESS -> success;
             case DENIED -> Status.AUTH_FAILED;
             case CONFLICT -> Status.CONFLICT;
-            case ROLLED_BACK -> Status.INTERNAL_ERROR;
-            case COMMIT_UNKNOWN -> Status.COMMIT_UNKNOWN;
+            case ROLLED_BACK, NOT_STARTED -> Status.INTERNAL_ERROR;
+            // Preserve the internal outcome in the repository; use the existing
+            // external safety response and password-change session invalidation.
+            case COMMIT_UNKNOWN, COMMITTED_UNSAFE -> Status.COMMIT_UNKNOWN;
         };
     }
 }

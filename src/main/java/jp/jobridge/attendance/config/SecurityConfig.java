@@ -5,6 +5,11 @@ import java.util.Set;
 import jakarta.servlet.SessionTrackingMode;
 import jp.jobridge.attendance.repository.AuthenticationStateRepository;
 import jp.jobridge.attendance.repository.StaffRepository;
+import jp.jobridge.attendance.repository.StaffManagementRepository;
+import jp.jobridge.attendance.service.StaffManagementService;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import jp.jobridge.attendance.security.AuthenticationAdmissionControl;
 import jp.jobridge.attendance.security.PasswordHashService;
 import jp.jobridge.attendance.security.Permission;
@@ -32,8 +37,26 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 public class SecurityConfig {
     @Bean PasswordHashService passwordHashService() { return new PasswordHashService(); }
 
-    @Bean AuthenticationAdmissionControl authenticationAdmissionControl() {
-        return new AuthenticationAdmissionControl();
+    @Bean AuthenticationAdmissionControl authenticationAdmissionControl(ObjectProvider<AuthenticationStateRepository> state,
+            Clock clock) {
+        return new AuthenticationAdmissionControl(clock, event -> {
+            try {
+                var repository = state.getIfAvailable();
+                if (repository == null) {
+                    // Existing DB-free diagnostic only; not a successful persistent audit.
+                    System.getLogger(AuthenticationAdmissionControl.class.getName())
+                            .log(System.Logger.Level.WARNING, event.toString());
+                    return;
+                }
+                var outcome = repository.recordAdmissionAudit(event.time(), event.rateLimit(), event.busy());
+                if (outcome != AuthenticationStateRepository.Outcome.SUCCESS)
+                    throw new IllegalStateException("AUTH_ADMISSION_AUDIT_NOT_CONFIRMED");
+            } catch (RuntimeException failure) {
+                System.getLogger(AuthenticationAdmissionControl.class.getName())
+                        .log(System.Logger.Level.WARNING, "AUTH_ADMISSION_AUDIT_NOT_CONFIRMED");
+                throw new IllegalStateException("AUTH_ADMISSION_AUDIT_NOT_CONFIRMED");
+            }
+        });
     }
 
     @Bean AuthenticationService authenticationService(ObjectProvider<StaffRepository> staff,
@@ -51,6 +74,16 @@ public class SecurityConfig {
             ObjectProvider<AuthenticationStateRepository> state, PasswordHashService hashes,
             AuthenticationAdmissionControl admission, Clock clock) {
         return new PasswordChangeService(staff.getIfAvailable(), state.getIfAvailable(), hashes, admission, clock);
+    }
+
+    @Bean StaffManagementService staffManagementService(ObjectProvider<StaffManagementRepository> repository,
+            PasswordHashService hashes, AuthenticationAdmissionControl admission, Clock clock) {
+        return new StaffManagementService(repository.getIfAvailable(), hashes, admission, clock);
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> staffManagementAccess(StaffManagementService service, Permission permission) {
+        var policy = new PermissionAuthorizationManager(permission);
+        return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
     }
 
     @Bean SessionService sessionService(ObjectProvider<StaffRepository> staff, Clock clock) {
@@ -79,7 +112,7 @@ public class SecurityConfig {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @Bean SecurityFilterChain staffSecurity(HttpSecurity http, StaffAuthenticationProvider provider,
             SessionService sessions, HttpSessionSecurityContextRepository contexts,
-            HttpSessionCsrfTokenRepository csrfTokens) {
+            HttpSessionCsrfTokenRepository csrfTokens, StaffManagementService management) {
         http.authenticationProvider(provider)
                 .securityContext(config -> config.securityContextRepository(contexts).requireExplicitSave(true))
                 .csrf(config -> config.csrfTokenRepository(csrfTokens))
@@ -106,6 +139,14 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/password").access(new PermissionAuthorizationManager(Permission.CHANGE_OWN_PASSWORD))
                         .requestMatchers(HttpMethod.GET, "/session/status").access(new PermissionAuthorizationManager(Permission.SESSION_STATUS))
                         .requestMatchers(HttpMethod.POST, "/session/continue").access(new PermissionAuthorizationManager(Permission.SESSION_CONTINUE))
+                        .requestMatchers(HttpMethod.GET, "/admin/staff").access(staffManagementAccess(management, Permission.LIST_STAFF))
+                        .requestMatchers(HttpMethod.GET, "/admin/staff/new").access(staffManagementAccess(management, Permission.CREATE_STAFF))
+                        .requestMatchers(HttpMethod.GET, "/admin/staff/edit").access(staffManagementAccess(management, Permission.EDIT_STAFF))
+                        .requestMatchers(HttpMethod.POST, "/admin/staff/create").access(staffManagementAccess(management, Permission.CREATE_STAFF))
+                        .requestMatchers(HttpMethod.POST, "/admin/staff/name", "/admin/staff/role").access(staffManagementAccess(management, Permission.EDIT_STAFF))
+                        .requestMatchers(HttpMethod.POST, "/admin/staff/deactivate").access(staffManagementAccess(management, Permission.DEACTIVATE_STAFF))
+                        .requestMatchers(HttpMethod.POST, "/admin/staff/reactivate").access(staffManagementAccess(management, Permission.REACTIVATE_STAFF))
+                        .requestMatchers(HttpMethod.POST, "/admin/staff/reset-password").access(staffManagementAccess(management, Permission.RESET_STAFF_PASSWORD))
                         .anyRequest().denyAll());
         return http.build();
     }

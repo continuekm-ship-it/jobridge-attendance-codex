@@ -45,6 +45,95 @@ class C05MigrationVerificationTests {
         verifier = C05MigrationVerification.load(resources);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"HOME", "SCHOOL", "HOME_IGNORED", "SCHOOL_SQL_ERROR", "SCHOOL_INDEX_CHANGED"})
+    void fixedEnvironmentIndexMetadata(String scenario) throws SQLException {
+        boolean school = scenario.startsWith("SCHOOL");
+        var env = school ? jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL
+                : jp.jobridge.attendance.config.DatabaseEnvironment.HOME;
+        var source = source(fixture(), false, (sql, data) -> {
+            if (!sql.contains("information_schema.STATISTICS")) return;
+            assertEquals(school, sql.contains("INDEX_COMMENT,'NO' AS IGNORED,"));
+            assertEquals(!school, sql.contains("INDEX_COMMENT,IGNORED,"));
+            if ("HOME_IGNORED".equals(scenario)) data.getFirst()[6] = "YES";
+            if ("SCHOOL_INDEX_CHANGED".equals(scenario)) data.getFirst()[10] = 7;
+        });
+        if ("SCHOOL_SQL_ERROR".equals(scenario)) {
+            var statement = source.getConnection().createStatement();
+            doThrow(new SQLException("fixture-detail", "42S22", 1054)).when(statement)
+                    .executeQuery(contains("information_schema.STATISTICS"));
+        }
+        if ("HOME".equals(scenario) || "SCHOOL".equals(scenario)) {
+            assertDoesNotThrow(() -> verifier.verify(verifier.read(source, env)));
+        } else {
+            assertThrows(Rejected.class, () -> verifier.verify(verifier.read(source, env)));
+        }
+        verify(source.getConnection().createStatement(), times(1)).executeQuery(contains("information_schema.STATISTICS"));
+    }
+
+    @Test
+    void resumeExistingUsesFullVerificationAndNeverRunsInitialMigration() {
+        Backend backend = mock(Backend.class);
+        when(backend.snapshot()).thenReturn(fixture());
+        when(backend.migrate()).thenReturn(0);
+        var run = verifier.new Run(backend);
+        assertThrows(Rejected.class, () -> run.resumeExisting(false));
+        verifyNoInteractions(backend);
+        assertEquals(0, run.resumeExisting(true));
+        verify(backend, never()).requireEmpty();
+        verify(backend, never()).migrate();
+        assertThrows(Rejected.class, () -> run.resumeExisting(true));
+        assertThrows(Rejected.class, run::t06);
+        assertThrows(Rejected.class, () -> run.t07(false));
+        assertEquals(0, run.t07(true));
+        var order = inOrder(backend);
+        order.verify(backend, times(2)).snapshot();
+        order.verify(backend).requireNoPending();
+        order.verify(backend).migrate();
+        order.verify(backend).snapshot();
+        order.verify(backend).validate();
+        verifyNoMoreInteractions(backend);
+        assertThrows(Rejected.class, () -> run.t07(true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HISTORY_COUNT", "HISTORY_CHECKSUM", "HISTORY_FAILED", "ROWS", "INDEX",
+            "PENDING", "BEFORE_T07", "NONZERO", "AFTER_T07", "VALIDATE"})
+    void resumeExistingStopsOnMismatchWithoutRetry(String scenario) {
+        Backend backend = mock(Backend.class);
+        var s = fixture();
+        var history = new ArrayList<>(s.history());
+        var rows = new HashMap<>(s.rowCounts());
+        var indexes = new ArrayList<>(s.indexes());
+        if ("HISTORY_COUNT".equals(scenario)) history.removeLast();
+        if ("HISTORY_CHECKSUM".equals(scenario) || "HISTORY_FAILED".equals(scenario)) {
+            var h = history.getFirst();
+            history.set(0, new History(h.rank(), h.version(), h.description(), h.type(), h.script(),
+                    h.checksum() + ("HISTORY_CHECKSUM".equals(scenario) ? 1 : 0), h.installedBy(),
+                    h.installedOn(), h.executionTime(), !"HISTORY_FAILED".equals(scenario)));
+        }
+        if ("ROWS".equals(scenario)) rows.put("users", 1L);
+        if ("INDEX".equals(scenario)) indexes.removeFirst();
+        when(backend.snapshot()).thenReturn(new Snapshot(s.tables(), s.columns(), s.constraints(), indexes, rows, history));
+        if ("PENDING".equals(scenario)) doThrow(new IllegalStateException("pending")).when(backend).requireNoPending();
+        if ("BEFORE_T07".equals(scenario)) when(backend.snapshot()).thenReturn(s, changedHistory(s));
+        if ("AFTER_T07".equals(scenario)) when(backend.snapshot()).thenReturn(s, s, changedHistory(s));
+        if ("NONZERO".equals(scenario)) when(backend.migrate()).thenReturn(1);
+        if ("VALIDATE".equals(scenario)) doThrow(new IllegalStateException("validate")).when(backend).validate();
+        var run = verifier.new Run(backend);
+        if (List.of("PENDING", "BEFORE_T07", "NONZERO", "AFTER_T07", "VALIDATE").contains(scenario)) {
+            assertEquals(0, run.resumeExisting(true));
+            assertThrows(IllegalStateException.class, () -> run.t07(true));
+        } else {
+            assertThrows(Rejected.class, () -> run.resumeExisting(true));
+        }
+        assertThrows(Rejected.class, () -> run.resumeExisting(true));
+        assertThrows(Rejected.class, run::t06);
+        assertThrows(Rejected.class, () -> run.t07(true));
+        verify(backend, never()).requireEmpty();
+        verify(backend, times(List.of("NONZERO", "AFTER_T07", "VALIDATE").contains(scenario) ? 1 : 0)).migrate();
+    }
+
     @Test
     void c05A01_fixedDesignMatchesAllDdlStatementsAndRejectsAlteredBytes() throws Exception {
         byte[] bytes;

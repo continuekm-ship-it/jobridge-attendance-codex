@@ -23,6 +23,25 @@ class DatabaseConnectionValidatorTests {
     private static final AllowedConnection POLICY = new AllowedConnection(URL, USER, MIGRATION_USER);
 
     @Test
+    void schoolIsAnExplicitTestMigrationPolicyOnly() {
+        String school = DatabaseEnvironment.SCHOOL.url("test");
+        var policy = new AllowedConnection(school, "jobridge_test_migrator", "jobridge_test_app");
+        assertDoesNotThrow(() -> DatabaseConnectionValidator.validateConnection(policy, school,
+                "jobridge_test_migrator", PASSWORD, DatabaseEnvironment.SCHOOL));
+        assertThrows(DatabaseConnectionValidator.Rejected.class, () -> DatabaseConnectionValidator.validateConnection(
+                policy, school, "jobridge_test_migrator", PASSWORD));
+        assertThrows(DatabaseConnectionValidator.Rejected.class, () -> DatabaseConnectionValidator.validateConnection(
+                policy, DatabaseEnvironment.HOME.url("test"), "jobridge_test_migrator", PASSWORD, DatabaseEnvironment.SCHOOL));
+        String dev = DatabaseEnvironment.SCHOOL.url("dev");
+        assertThrows(DatabaseConnectionValidator.Rejected.class, () -> DatabaseConnectionValidator.validateConnection(
+                new AllowedConnection(dev, "jobridge_dev_migrator", "jobridge_dev_app"), dev,
+                "jobridge_dev_migrator", PASSWORD, DatabaseEnvironment.SCHOOL));
+        assertThrows(DatabaseConnectionValidator.Rejected.class, () -> DatabaseConnectionValidator.validateConnection(
+                new AllowedConnection(school, "jobridge_test_app", "jobridge_test_migrator"), school,
+                "jobridge_test_app", PASSWORD, DatabaseEnvironment.SCHOOL));
+    }
+
+    @Test
     void acceptsAnExactMatch() {
         assertDoesNotThrow(() -> DatabaseConnectionValidator.validateConnection(POLICY, URL, USER, PASSWORD));
     }

@@ -1,2 +1,3 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+src/main/resources/c05-verification/expected-schema.json text eol=lf

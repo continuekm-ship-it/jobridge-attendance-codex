@@ -22,6 +22,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.internal.resolver.ChecksumCalculator;
+import jp.jobridge.attendance.config.DatabaseEnvironment;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -491,6 +492,12 @@ final class C05MigrationVerification {
     }
 
     Snapshot read(DataSource source) {
+        return read(source, DatabaseEnvironment.HOME);
+    }
+
+    // Only the fixed migration entry supplies SCHOOL, after the source verifies its physical identity.
+    Snapshot read(DataSource source, DatabaseEnvironment environment) {
+        Objects.requireNonNull(environment);
         try (Connection connection = source.getConnection()) {
             var tableRows = readTables(connection);
             compareTables(tableRows);
@@ -502,7 +509,7 @@ final class C05MigrationVerification {
                     WHERE TABLE_SCHEMA = 'jobridge_attendance_test'
                     """, this::readColumn);
             var constraintRows = readConstraints(connection);
-            var indexRows = readIndexes(connection);
+            var indexRows = readIndexes(connection, environment);
             var rowCounts = new HashMap<String, Long>();
             for (String table : tables.keySet()) {
                 // These names are from the hashed resource and validated as identifiers during load.
@@ -679,14 +686,20 @@ final class C05MigrationVerification {
     private record IndexRow(Key key, boolean unique, String type, String comment, String indexComment,
             String ignored, IndexPart part) { }
 
-    private static List<Index> readIndexes(Connection connection) throws SQLException {
-        var rows = group(query(connection, """
+    private static List<Index> readIndexes(Connection connection, DatabaseEnvironment environment) throws SQLException {
+        String sql = """
                 SELECT TABLE_NAME,INDEX_NAME,NON_UNIQUE,INDEX_TYPE,COMMENT,INDEX_COMMENT,IGNORED,
                        SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,PACKED
                 FROM information_schema.STATISTICS
                 WHERE TABLE_SCHEMA = 'jobridge_attendance_test' AND INDEX_SCHEMA = 'jobridge_attendance_test'
                 ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX
-                """, row -> new IndexRow(key(row), flag(row, 3) == 0, row.getString(4), row.getString(5),
+                """;
+        // MariaDB 10.4.32 has no ignored-index feature (introduced in 10.6).
+        // SCHOOL is the fixed, independently verified server contract, not a fallback on SQL errors.
+        if (environment == DatabaseEnvironment.SCHOOL) {
+            sql = sql.replace("INDEX_COMMENT,IGNORED,", "INDEX_COMMENT,'NO' AS IGNORED,");
+        }
+        var rows = group(query(connection, sql, row -> new IndexRow(key(row), flag(row, 3) == 0, row.getString(4), row.getString(5),
                         row.getString(6), row.getString(7), new IndexPart(number(row, 8), row.getString(9),
                                 row.getString(10), row.getObject(11, Integer.class), row.getString(12)))),
                 IndexRow::key);
@@ -868,6 +881,7 @@ final class C05MigrationVerification {
         int migrate();
         Snapshot snapshot();
         void validate();
+        default void requireNoPending() { throw new Rejected("RESUME_PENDING_CHECK_REQUIRED"); }
     }
 
     /** A failed check consumes this run. T07 must be explicitly accepted after a passed T06. */
@@ -875,6 +889,7 @@ final class C05MigrationVerification {
         private final Backend backend;
         private Snapshot initial;
         private boolean started;
+        private boolean resumed;
 
         Run(Backend backend) { this.backend = Objects.requireNonNull(backend); }
 
@@ -890,6 +905,16 @@ final class C05MigrationVerification {
             return applied;
         }
 
+        synchronized int resumeExisting(boolean approved) {
+            require(approved && !started, "RESUME_NOT_APPROVED_OR_ALREADY_ATTEMPTED");
+            started = true;
+            Snapshot snapshot = backend.snapshot();
+            verify(snapshot);
+            initial = snapshot;
+            resumed = true;
+            return 0; // No first migration was executed by this run.
+        }
+
         synchronized int t07(boolean approved) {
             require(approved && initial != null, "T07_NOT_APPROVED");
             Snapshot baseline = initial;
@@ -897,6 +922,7 @@ final class C05MigrationVerification {
             Snapshot before = backend.snapshot();
             verify(before);
             unchanged(baseline, before);
+            if (resumed) backend.requireNoPending();
             int applied = backend.migrate();
             require(applied == 0, "T07_APPLIED_COUNT");
             Snapshot after = backend.snapshot();

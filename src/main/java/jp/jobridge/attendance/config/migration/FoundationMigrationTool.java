@@ -14,6 +14,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationState;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.flywaydb.core.api.logging.Log;
@@ -23,6 +24,7 @@ import org.slf4j.ILoggerFactory;
 import org.slf4j.LoggerFactory;
 import ch.qos.logback.classic.LoggerContext;
 import jp.jobridge.attendance.config.DatabaseConnectionFactory;
+import jp.jobridge.attendance.config.DatabaseEnvironment;
 import jp.jobridge.attendance.config.migration.MigrationSafetyValidator.Target;
 
 /** Explicit test-only migration entry point. */
@@ -39,7 +41,7 @@ public final class FoundationMigrationTool {
 
     private enum Stage {
         C05_FLYWAY_SETUP, C05_T06_PRECHECK, C05_T06_MIGRATE, C05_T06_SNAPSHOT, C05_T07_APPROVAL,
-        C05_T07_SNAPSHOT, C05_T07_MIGRATE, C05_T07_VALIDATE
+        C05_T07_SNAPSHOT, C05_T07_MIGRATE, C05_T07_VALIDATE, C05_RESUME_PENDING_CHECK
     }
 
     private static <T> T atStage(Stage stage, DataSource source, Supplier<T> operation) {
@@ -49,7 +51,7 @@ public final class FoundationMigrationTool {
             throw failure;
         } catch (RuntimeException failure) {
             switch (stage) {
-                case C05_FLYWAY_SETUP, C05_T06_MIGRATE, C05_T07_MIGRATE, C05_T07_VALIDATE ->
+                case C05_FLYWAY_SETUP, C05_T06_MIGRATE, C05_T07_MIGRATE, C05_T07_VALIDATE, C05_RESUME_PENDING_CHECK ->
                     DatabaseConnectionFactory.stopC05AfterLibraryFailure(source);
                 default -> { }
             }
@@ -58,16 +60,27 @@ public final class FoundationMigrationTool {
     }
 
     private static final String[] C05_ARGS = {"--c05-t06", "--target=test"};
+    private static final String[] SCHOOL_ARGS = {"--c05-t06", "--target=test", "--environment=school"};
+    private static final String[] SCHOOL_RESUME_ARGS = {"--c05-resume", "--target=test", "--environment=school"};
+    private static final String SCHOOL_RESUME = "APPROVE SCHOOL C05 RESUME EXISTING FIVE PRESERVED";
     private static final String C05_ACCOUNT = "jobridge_test_migrator@localhost";
     private static final String T06_CONFIRMATION = "APPROVE C05 T06 BKP-C05-PRE";
     private static final String T07_CONFIRMATION = "APPROVE C05 T07";
+    private static final String SCHOOL_T06 = "APPROVE SCHOOL C05 T06 EMPTY TEST PRESERVED";
+    private static final String SCHOOL_T07 = "APPROVE SCHOOL C05 T07";
+
+    private static DatabaseEnvironment entryEnvironment(String[] args) {
+        if (Arrays.equals(args, C05_ARGS)) return DatabaseEnvironment.HOME;
+        if (Arrays.equals(args, SCHOOL_ARGS) || Arrays.equals(args, SCHOOL_RESUME_ARGS)) return DatabaseEnvironment.SCHOOL;
+        throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+    }
     private static final Pattern C05_VERSION = Pattern.compile("10\\.11\\.20-MariaDB(?:[-+][a-zA-Z0-9._+-]+)?");
     private static final Pattern C05_DATADIR = Pattern.compile("[a-zA-Z]:[\\\\/][^\\p{Cntrl}]+[\\\\/]");
     private static final Set<String> C05_SQL_MODES = Set.of("STRICT_TRANS_TABLES", "ERROR_FOR_DIVISION_BY_ZERO",
             "NO_AUTO_CREATE_USER", "NO_ENGINE_SUBSTITUTION", "NO_ZERO_DATE", "NO_ZERO_IN_DATE");
 
     public static void main(String[] args) {
-        if (!Arrays.equals(args, C05_ARGS)) throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        entryEnvironment(args);
         if (!C05_ENTRY_VERIFIED) throw MigrationSafetyValidator.rejected("C05_ENTRY_VERIFICATION_PENDING");
         Console console = System.console();
         Terminal terminal = console == null ? null : new Terminal() {
@@ -76,7 +89,11 @@ public final class FoundationMigrationTool {
             @Override public char[] password() { return console.readPassword("%s", "Test migrator password: "); }
         };
         EntryResult result = runEntry(args, terminal, FoundationMigrationTool::prepareEntry);
-        console.printf("C05 T06 PASS, migrationsExecuted=%d%n", result.firstApplied);
+        if (Arrays.equals(args, SCHOOL_RESUME_ARGS)) {
+            console.printf("C05 EXISTING T06 VERIFIED, existingApplied=5, migrationsExecuted=%d%n", result.firstApplied);
+        } else {
+            console.printf("C05 T06 PASS, migrationsExecuted=%d%n", result.firstApplied);
+        }
         if (result.secondApplied != null) {
             console.printf("C05 T07 PASS, migrationsExecuted=%d, validate=PASS%n", result.secondApplied);
         } else {
@@ -92,7 +109,14 @@ public final class FoundationMigrationTool {
 
     record EntryPreparation(VerifiedMigrationResourceProvider resources, C05MigrationVerification verification,
             Driver driver) { }
-    record ServerExpectation(String version, String dataDirectory) { }
+    record ServerExpectation(String version, String dataDirectory, DatabaseEnvironment environment, boolean resume) {
+        ServerExpectation(String version, String dataDirectory) {
+            this(version, dataDirectory, DatabaseEnvironment.HOME, false);
+        }
+        ServerExpectation(String version, String dataDirectory, DatabaseEnvironment environment) {
+            this(version, dataDirectory, environment, false);
+        }
+    }
     record EntryResult(int firstApplied, Integer secondApplied) { }
 
     @FunctionalInterface
@@ -106,7 +130,9 @@ public final class FoundationMigrationTool {
 
     static EntryResult runEntry(String[] args, Terminal terminal, Supplier<EntryPreparation> prepare,
             EntryOperation operation) {
-        if (!Arrays.equals(args, C05_ARGS)) throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        var environment = entryEnvironment(args);
+        boolean school = environment == DatabaseEnvironment.SCHOOL;
+        boolean resume = Arrays.equals(args, SCHOOL_RESUME_ARGS);
         if (!C05_ENTRY_VERIFIED) throw MigrationSafetyValidator.rejected("C05_ENTRY_VERIFICATION_PENDING");
         try {
             if (terminal == null || !terminal.isTerminal()) {
@@ -114,16 +140,20 @@ public final class FoundationMigrationTool {
             }
             String version = terminal.line("Administrator-verified full MariaDB version: ");
             String dataDirectory = terminal.line("Administrator-verified test datadir: ");
-            if (version == null || !C05_VERSION.matcher(version).matches()
+            if (school ? !environment.matchesSchoolServer(version, dataDirectory)
+                    : (version == null || !C05_VERSION.matcher(version).matches()
                     || dataDirectory == null || !C05_DATADIR.matcher(dataDirectory).matches()
                     || Arrays.asList(dataDirectory.split("[\\\\/]")).contains("..")
-                    || Arrays.asList(dataDirectory.split("[\\\\/]")).contains(".")) {
+                    || Arrays.asList(dataDirectory.split("[\\\\/]")).contains("."))) {
                 throw new EntryRejected("C05_SERVER_EXPECTATION");
             }
-            if (!T06_CONFIRMATION.equals(terminal.line(
-                    "Confirm authorized T06, administrator checks, empty test schema and BKP-C05-PRE. "
-                    + "Enter APPROVE C05 T06 BKP-C05-PRE: "))) {
-                throw new EntryRejected("C05_T06_NOT_APPROVED");
+            String confirmation = resume ? SCHOOL_RESUME : school ? SCHOOL_T06 : T06_CONFIRMATION;
+            String prompt = resume ? "Confirm school permission, exclusive existing five migrations and preservation. Enter "
+                    + SCHOOL_RESUME + ": " : school ? "Confirm school permission, empty dedicated test and authorized preservation. Enter "
+                    + SCHOOL_T06 + ": " : "Confirm authorized T06, administrator checks, empty test schema and BKP-C05-PRE. "
+                    + "Enter APPROVE C05 T06 BKP-C05-PRE: ";
+            if (!confirmation.equals(terminal.line(prompt))) {
+                throw new EntryRejected(resume ? "C05_RESUME_NOT_APPROVED" : "C05_T06_NOT_APPROVED");
             }
             EntryPreparation prepared;
             try {
@@ -140,7 +170,7 @@ public final class FoundationMigrationTool {
                 if (password.length == 0) {
                     throw new EntryRejected("C05_CREDENTIAL_REQUIRED");
                 }
-                return operation.run(new ServerExpectation(version, dataDirectory), password, prepared, terminal);
+                return operation.run(new ServerExpectation(version, dataDirectory, environment, resume), password, prepared, terminal);
             } finally {
                 Arrays.fill(password, '\0');
             }
@@ -195,14 +225,29 @@ public final class FoundationMigrationTool {
         if (verbose) throw new EntryRejected("C05_LOGGING_CONFIGURATION");
     }
 
+    // For an existing-five resume only: validate and reject every state other than exactly five SUCCESS.
+    // The preceding fixed-resource and snapshot verification independently checks each history row.
+    static void requireNoPending(Flyway flyway) {
+        flyway.validate();
+        var info = flyway.info();
+        var all = info.all();
+        if (info.pending().length != 0 || all.length != 5
+                || Arrays.stream(all).anyMatch(item -> item.getState() != MigrationState.SUCCESS)) {
+            throw new EntryRejected("C05_RESUME_PENDING_OR_UNEXPECTED_STATE");
+        }
+    }
+
     private static EntryResult runC05(ServerExpectation expectation, char[] password, EntryPreparation preparation,
             Terminal terminal) {
+        if (expectation.resume() && !expectation.environment().matchesSchoolServer(expectation.version(),
+                expectation.dataDirectory())) throw new EntryRejected("C05_RESUME_SERVER_EXPECTATION");
         // The existing JDBC API consumes a String. Clearing the input array cannot erase that String.
         var input = new MigrationInput(Target.TEST.user, new String(password), C05_ACCOUNT, expectation.version,
                 expectation.dataDirectory, C05_SQL_MODES, preparation.driver);
         Arrays.fill(password, '\0');
-        MigrationSafetyValidator.checkInput(Target.TEST, Target.TEST.url(), input.username, input.password);
-        var request = new ConnectionRequest("test", Target.TEST.schema, input);
+        var environment = expectation.environment();
+        MigrationSafetyValidator.checkInput(Target.TEST, environment.url("test"), input.username, input.password, environment);
+        var request = new ConnectionRequest("test", Target.TEST.schema, input, environment);
         EntryResult[] result = new EntryResult[1];
         Consumer<DataSource> operation = source -> {
             try {
@@ -234,9 +279,17 @@ public final class FoundationMigrationTool {
                     }
                     @Override public C05MigrationVerification.Snapshot snapshot() {
                         return atStage(t07 ? Stage.C05_T07_SNAPSHOT : Stage.C05_T06_SNAPSHOT, source, () -> {
-                            var snapshot = verification.read(source);
+                            var snapshot = verification.read(source, environment);
                             DatabaseConnectionFactory.requireC05MigrationHealthy(source);
                             return snapshot;
+                        });
+                    }
+                    @Override public void requireNoPending() {
+                        atStage(Stage.C05_RESUME_PENDING_CHECK, source, () -> {
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            FoundationMigrationTool.requireNoPending(flyway);
+                            DatabaseConnectionFactory.requireC05MigrationHealthy(source);
+                            return null;
                         });
                     }
                     @Override public void validate() {
@@ -250,13 +303,14 @@ public final class FoundationMigrationTool {
                 }
                 var backend = new FlywayBackend();
                 var run = verification.new Run(backend);
-                int first = run.t06();
+                int first = expectation.resume() ? run.resumeExisting(true) : run.t06();
+                String t07Confirmation = environment == DatabaseEnvironment.SCHOOL ? SCHOOL_T07 : T07_CONFIRMATION;
                 String approval = atStage(Stage.C05_T07_APPROVAL, source, () -> {
                     DatabaseConnectionFactory.requireC05MigrationHealthy(source);
-                    return terminal.line(
-                            "T06 checks passed. Enter APPROVE C05 T07 to run T07, or press Enter to finish: ");
+                    return terminal.line("T06 checks passed. Enter " + t07Confirmation
+                            + " to run T07, or press Enter to finish: ");
                 });
-                backend.t07 = T07_CONFIRMATION.equals(approval);
+                backend.t07 = t07Confirmation.equals(approval);
                 Integer second = backend.t07 ? run.t07(true) : null;
                 result[0] = new EntryResult(first, second);
             } catch (RuntimeException failure) {
@@ -336,13 +390,20 @@ public final class FoundationMigrationTool {
         private final String profile;
         private final String schema;
         private final MigrationInput input;
+        private final DatabaseEnvironment environment;
 
         private ConnectionRequest(String profile, String schema, MigrationInput input) {
+            this(profile, schema, input, DatabaseEnvironment.HOME);
+        }
+
+        private ConnectionRequest(String profile, String schema, MigrationInput input, DatabaseEnvironment environment) {
             this.profile = profile;
             this.schema = schema;
             this.input = input;
+            this.environment = environment;
         }
 
+        public DatabaseEnvironment environment() { return environment; }
         public String profile() { return profile; }
         public String schema() { return schema; }
         public String username() { return input.username(); }

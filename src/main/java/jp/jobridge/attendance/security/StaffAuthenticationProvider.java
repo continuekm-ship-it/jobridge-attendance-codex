@@ -18,9 +18,15 @@ public final class StaffAuthenticationProvider implements AuthenticationProvider
 
     @Override
     public Authentication authenticate(Authentication authentication) {
+        return authenticate(authentication, null);
+    }
+
+    public Authentication authenticate(Authentication authentication, String address) {
         try {
-            var result = service.authenticate(authentication.getPrincipal() instanceof String login ? login : null,
-                    authentication.getCredentials() instanceof String password ? password : null);
+            String login = authentication.getPrincipal() instanceof String value ? value : null;
+            String password = authentication.getCredentials() instanceof String value ? value : null;
+            var result = address == null ? service.authenticate(login, password)
+                    : service.authenticate(login, password, address);
             if (result.status() != Status.SUCCESS) throw new Failed(result.status());
             StaffPrincipal staff = result.principal();
             return UsernamePasswordAuthenticationToken.authenticated(staff, null,

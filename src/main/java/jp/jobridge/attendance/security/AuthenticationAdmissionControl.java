@@ -21,6 +21,10 @@ public final class AuthenticationAdmissionControl {
         this(System::nanoTime);
     }
 
+    public AuthenticationAdmissionControl(Clock clock, Consumer<AuditEvent> output) {
+        this(System::nanoTime, new Semaphore(12, true), clock, output);
+    }
+
     AuthenticationAdmissionControl(LongSupplier ticker) {
         this(ticker, new Semaphore(12, true), Clock.systemUTC(),
                 event -> System.getLogger(AuthenticationAdmissionControl.class.getName())
@@ -55,7 +59,7 @@ public final class AuthenticationAdmissionControl {
         return new Rejected(reason);
     }
 
-    record AuditEvent(Instant time, long rateLimit, long busy) {
+    public record AuditEvent(Instant time, long rateLimit, long busy) {
         @Override
         public String toString() {
             return "AUTH_ADMISSION_REJECTED RATE_LIMIT=" + rateLimit + " BUSY=" + busy + " time=" + time;

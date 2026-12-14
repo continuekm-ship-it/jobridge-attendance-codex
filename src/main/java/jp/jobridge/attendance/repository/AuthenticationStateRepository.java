@@ -14,8 +14,10 @@ import jp.jobridge.attendance.security.StaffPrincipal;
  * Never expose secrets in exceptions or exception output.
  */
 public interface AuthenticationStateRepository {
-    enum Outcome { SUCCESS, DENIED, CONFLICT, ROLLED_BACK, COMMIT_UNKNOWN }
-    enum Reason { UNKNOWN_LOGIN, INACTIVE, LOCKED, INVALID_HASH }
+    // NOT_STARTED: no write transaction started. COMMITTED_UNSAFE: committed but
+    // infrastructure completion failed. Neither is a normal success or replay permission.
+    enum Outcome { SUCCESS, DENIED, CONFLICT, ROLLED_BACK, COMMIT_UNKNOWN, NOT_STARTED, COMMITTED_UNSAFE }
+    enum Reason { UNKNOWN_LOGIN, INACTIVE, LOCKED, INVALID_HASH, CONFLICT }
     record LoginCompletion(Outcome outcome, StaffPrincipal principal) {}
 
     /** On success reset failures; on mismatch increment with LoginAttemptPolicy. */
@@ -30,4 +32,25 @@ public interface AuthenticationStateRepository {
 
     /** Null staffId identifies an unknown subject. Reason is a fixed audit code. */
     Outcome recordDeniedAttempt(Reason reason, Long staffId, Instant now);
+    // Existing callers/test fixtures remain source-compatible. The JDBC implementation
+    // overrides every address-aware method. No implicit request context is used.
+    default LoginCompletion completeLogin(long id, long expected, boolean matched, Instant now, String address) {
+        return completeLogin(id, expected, matched, now);
+    }
+    default Outcome recordPasswordMismatch(long id, long expected, Instant now, String address) {
+        return recordPasswordMismatch(id, expected, now);
+    }
+    default Outcome changeOwnPassword(long id, long expected, String hash, Instant now, String address) {
+        return changeOwnPassword(id, expected, hash, now);
+    }
+    default Outcome recordDeniedAttempt(Reason reason, Long id, Instant now, String address) {
+        return recordDeniedAttempt(reason, id, now);
+    }
+    default Outcome recordPasswordDeniedAttempt(Reason reason, long id, Instant now, String address) {
+        return recordDeniedAttempt(reason, id, now, address);
+    }
+    /** A single aggregate snapshot; zero count produces no row. Never replay uncertain snapshots. */
+    default Outcome recordAdmissionAudit(Instant now, long rateLimit, long busy) {
+        throw new UnsupportedOperationException("AUTH_ADMISSION_AUDIT_UNAVAILABLE");
+    }
 }

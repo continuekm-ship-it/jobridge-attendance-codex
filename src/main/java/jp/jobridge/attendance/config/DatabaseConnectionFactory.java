@@ -101,7 +101,7 @@ public final class DatabaseConnectionFactory {
             throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.POLICY_UNAPPROVED);
         }
         var expected = new DatabaseSessionValidator.Expected(request.version(), request.schema(),
-                request.account(), request.dataDirectory(), request.sqlModes());
+                request.account(), request.dataDirectory(), request.sqlModes(), request.environment());
         boolean c05 = isC05(request.profile(), request.account());
         ValidatingDataSource prepared;
         try {
@@ -173,13 +173,22 @@ public final class DatabaseConnectionFactory {
         if (!"dev".equals(profile) && !"test".equals(profile)) {
             throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.INVALID_PROFILE);
         }
+        if (expected == null || expected.environment() == null) {
+            throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INVALID_EXPECTATION);
+        }
+        var environment = expected.environment();
+        if (environment == DatabaseEnvironment.SCHOOL && (!migration || !"test".equals(profile)
+                || !environment.matchesSchoolServer(expected.version(), expected.dataDirectory())
+                || !"jobridge_test_migrator@localhost".equals(expected.account()))) {
+            throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.POLICY_UNAPPROVED);
+        }
         String schema = "jobridge_attendance_" + profile;
         String accountBase = "jobridge_" + profile;
         String principal = accountBase + (migration ? "_migrator" : "_app");
-        String url = "jdbc:mariadb://127.0.0.1:3307/" + schema;
+        String url = environment.url(profile);
         var allowed = new DatabaseConnectionValidator.AllowedConnection(
                 url, principal, accountBase + (migration ? "_app" : "_migrator"));
-        DatabaseConnectionValidator.validateConnection(allowed, url, username, password);
+        DatabaseConnectionValidator.validateConnection(allowed, url, username, password, environment);
         if (expected == null || driver == null || !schema.equals(expected.schema())
                 || expected.account() == null
                 || !expected.account().matches(principal + "@[A-Za-z0-9][A-Za-z0-9.:-]*")
@@ -256,7 +265,9 @@ public final class DatabaseConnectionFactory {
             stop.beginMigrationJdbc();
             return ValidatingDataSource.migrationPhysicalGuard(connection, stop);
         } catch (SQLException | RuntimeException failure) {
-            if (migrationPhysical != null) stop.migrationFailure(C05Phase.PHYSICAL_INITIALIZE,
+            // Refill can cross retirement between JDBC calls. Still close the unadmitted connection.
+            boolean retired = ValidatingDataSource.Stop.isRetirementCancellation(failure);
+            if (migrationPhysical != null && !retired) stop.migrationFailure(C05Phase.PHYSICAL_INITIALIZE,
                     C05Jdbc.GET_CONNECTION, C05Sql.SESSION_CHECK, failure);
             if (connection != null) {
                 try {
@@ -268,6 +279,7 @@ public final class DatabaseConnectionFactory {
                     throw stop.rejection();
                 }
             }
+            if (retired) throw stop.rejection();
             if (migrationPhysical != null) throw new SQLException("C05_MIGRATION_INITIALIZATION");
             throw failure;
         }
