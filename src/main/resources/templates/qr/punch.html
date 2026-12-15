@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>QR打刻 | JOBRIDGE</title>
+<style>body{font-family:sans-serif;background:#f1f5f9;color:#182435;margin:0}main{max-width:42rem;margin:3rem auto;padding:2rem;background:white;text-align:center;border:1px solid #cad5e0;border-radius:12px}h1{font-size:2rem}h2{font-size:1.7rem}.notice{background:#edf2f7;padding:1rem}.result{font-size:1.4rem}button{padding:1rem;width:100%}</style></head>
+<body><main><header><p>JOBRIDGE 勤怠管理システム</p><h1>QR打刻</h1></header>
+<section aria-live="polite"><h2 th:text="${punch == null ? '受付停止中' : punch.heading()}">受付停止中</h2>
+<p class="result" th:if="${punch != null}" th:text="${punch.name()}"></p><p class="result" th:if="${punch != null}" th:text="${punch.time()}"></p>
+<p class="notice" th:text="${punch == null ? '職員にお問い合わせください。' : punch.message()}">職員にお問い合わせください。</p></section>
+<button type="button" disabled>QR読み取り無効</button><p>受付停止中：この画面から打刻・受付解除はできません。</p></main></body></html>

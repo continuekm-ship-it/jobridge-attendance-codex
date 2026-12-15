@@ -34,6 +34,98 @@ import jp.jobridge.attendance.config.DatabaseConnectionFactory;
 import jp.jobridge.attendance.config.migration.MigrationSafetyValidator.Target;
 
 class FoundationMigrationToolTests {
+    @Test void genericMigrationApiKeepsCdItTargetClosed() {
+        var input = new FoundationMigrationTool.MigrationInput("jobridge_cd_it_migrator", "fake-secret",
+                "jobridge_cd_it_migrator@localhost", "10.11.20-MariaDB", "C:\\dev\\codex\\mariadb-isolated\\data\\",
+                Set.of(), mock(Driver.class));
+        assertThrows(IllegalStateException.class, () -> FoundationMigrationTool.executeVerified("migrate", "cd_it",
+                input, () -> { throw new AssertionError("inventory must not load"); },
+                (mode, target, source, resources) -> fail("backend must not run")));
+    }
+
+    private static final String[] CD_ARGS = {"--c05-cd-it", "--target=cd_it", "--environment=home"};
+
+    @Test void cdItOrdinaryMainIsFixedClosed() {
+        assertEquals("CD_IT_ENTRY_VERIFICATION_PENDING", assertThrows(IllegalStateException.class,
+                () -> FoundationMigrationTool.main(CD_ARGS)).getMessage());
+    }
+
+    @Test void cdItTerminalRejectsWrongTargetAndUnapprovedBeforePreparation() {
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.11.20-MariaDB", "C:/fixture/", "no");
+        assertThrows(IllegalStateException.class, () -> FoundationMigrationTool.runCdItEntry(CD_ARGS, terminal,
+                () -> { throw new AssertionError(); }, (a,b,c,d) -> { throw new AssertionError(); }));
+        verify(terminal, never()).password();
+        assertThrows(IllegalStateException.class, () -> FoundationMigrationTool.runCdItEntry(
+                new String[]{"--c05-cd-it", "--target=cd_it", "--environment=school"}, terminal,
+                () -> { throw new AssertionError(); }, (a,b,c,d) -> { throw new AssertionError(); }));
+    }
+
+    @Test void cdItTerminalPassesOnlyFixedExpectationAndErasesPassword() {
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.11.20-MariaDB", "C:\\dev\\codex\\mariadb-isolated\\data\\",
+                "APPROVE HOME CD_IT T06 EMPTY EXCLUSIVE PRESERVED");
+        char[] password = "fixture-only".toCharArray();
+        when(terminal.password()).thenReturn(password);
+        var driver = mock(Driver.class);
+        var result = FoundationMigrationTool.runCdItEntry(CD_ARGS, terminal,
+                () -> new FoundationMigrationTool.EntryPreparation(null, null, driver), (expectation, supplied, prepared, io) -> {
+                    assertEquals(jp.jobridge.attendance.config.DatabaseEnvironment.HOME, expectation.environment());
+                    assertFalse(expectation.resume());
+                    assertEquals("10.11.20-MariaDB", expectation.version());
+                    assertSame(password, supplied);
+                    assertSame(driver, prepared.driver());
+                    return new FoundationMigrationTool.EntryResult(5, null);
+                });
+        assertEquals(new FoundationMigrationTool.EntryResult(5, null), result);
+        assertArrayEquals(new char[password.length], password);
+        verifyNoInteractions(driver);
+    }
+
+    @Test @Timeout(25)
+    void cdItPrivateBackendRunsT06AndT07OnlyWithFakeJdbc() throws Exception {
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verifier = C05MigrationVerification.load(resources, Target.CD_IT);
+        var fixture = new FlywayJdbc("CD_IT_T06_T07", C05MigrationVerificationTests.fixture(verifier));
+        var driver = mock(Driver.class);
+        when(driver.connect(eq(Target.CD_IT.url()), any())).thenAnswer(ignored -> fixture.open());
+        var terminal = mock(FoundationMigrationTool.Terminal.class);
+        when(terminal.isTerminal()).thenReturn(true);
+        when(terminal.line(anyString())).thenReturn("10.11.20-MariaDB", "C:\\dev\\codex\\mariadb-isolated\\data\\",
+                "APPROVE HOME CD_IT T06 EMPTY EXCLUSIVE PRESERVED", "APPROVE HOME CD_IT T07");
+        char[] password = "fixture-only".toCharArray();
+        when(terminal.password()).thenReturn(password);
+        // Test only: no activation switch is modified and the only driver is Mockito's fake.
+        var backend = FoundationMigrationTool.class.getDeclaredMethod("runC05",
+                FoundationMigrationTool.ServerExpectation.class, char[].class,
+                FoundationMigrationTool.EntryPreparation.class, FoundationMigrationTool.Terminal.class, Target.class);
+        backend.setAccessible(true);
+        var result = FoundationMigrationTool.runCdItEntry(CD_ARGS, terminal,
+                () -> new FoundationMigrationTool.EntryPreparation(resources, verifier, driver), (a,b,c,d) -> {
+                    try { return (FoundationMigrationTool.EntryResult) backend.invoke(null, a,b,c,d,Target.CD_IT); }
+                    catch (java.lang.reflect.InvocationTargetException failure) {
+                        if (failure.getCause() instanceof RuntimeException cause) throw cause;
+                        throw new AssertionError(failure.getCause());
+                    } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                });
+        assertEquals(new FoundationMigrationTool.EntryResult(5, 0), result);
+        assertArrayEquals(new char[password.length], password);
+        assertEquals(1, fixture.emptyReads.get());
+        assertEquals(3, fixture.snapshotReads.get());
+        assertEquals(1, fixture.historyCreates.get());
+        assertEquals(1, fixture.historyIndexes.get());
+        assertEquals(14, fixture.businessDdl.get());
+        assertEquals(5, fixture.history.size());
+        assertTrue(fixture.history.stream().allMatch(h -> Target.CD_IT.user.equals(h.installedBy())));
+        assertTrue(fixture.explicitValidateReads.get() > 0);
+        assertFalse(fixture.issuedConnections.isEmpty());
+        assertTrue(fixture.issuedConnections.stream().allMatch(AtomicBoolean::get));
+        verify(driver, atLeastOnce()).connect(eq(Target.CD_IT.url()), any());
+        verify(driver, never()).connect(eq(Target.TEST.url()), any());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"OK", "NO_T07", "BAD_HISTORY"})
     @Timeout(25)
@@ -549,6 +641,7 @@ class FoundationMigrationToolTests {
 
         private boolean resumedFixture() { return scenario.startsWith("SCHOOL_RESUME_"); }
         private boolean schoolFixture() { return "SCHOOL_T06_T07".equals(scenario) || resumedFixture(); }
+        private Target fixtureTarget() { return "CD_IT_T06_T07".equals(scenario) ? Target.CD_IT : Target.TEST; }
         private boolean historyExists() { return resumedFixture() || historyCreates.get() > 0; }
 
         Connection open() throws SQLException {
@@ -579,7 +672,7 @@ class FoundationMigrationToolTests {
             when(metadata.getDriverName()).thenReturn("MariaDB Connector/J");
             when(metadata.getDriverVersion()).thenReturn("3.5.11");
             when(metadata.getURL()).thenReturn(school ? jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL.url("test")
-                    : Target.TEST.url());
+                    : fixtureTarget().url());
             when(metadata.getTables(nullable(String.class), nullable(String.class), anyString(), nullable(String[].class)))
                     .thenAnswer(ignored -> result(historyExists(), historyExists() ? 1 : 0, null));
             when(connection.createStatement()).thenAnswer(ignored -> {
@@ -605,6 +698,10 @@ class FoundationMigrationToolTests {
                     String sql = call.getArgument(0);
                     if (fixtureSnapshot == null || sql.contains("@@global.datadir")) {
                         return inspection(autoCommit.get(), !"INITIALIZE".equals(scenario));
+                    }
+                    if (fixtureTarget() == Target.CD_IT) {
+                        assertFalse(sql.contains("jobridge_attendance_test"));
+                        assertTrue(sql.contains("jobridge_attendance_cd_it"));
                     }
                     boolean empty = !historyExists();
                     if (sql.contains("information_schema.TABLES")) {
@@ -648,7 +745,7 @@ class FoundationMigrationToolTests {
                     }
                     if (sql.startsWith("SET foreign_key_checks=")) return false;
                     if (fixtureSnapshot != null && sql.equals(
-                            "SELECT * FROM `jobridge_attendance_test`.`flyway_schema_history` FOR UPDATE")) {
+                            "SELECT * FROM `" + fixtureTarget().schema + "`.`flyway_schema_history` FOR UPDATE")) {
                         if ("HISTORY_LOCK".equals(scenario)) {
                             throw new SQLException(diagnostic, "INVALID_" + diagnostic, 1142);
                         }
@@ -718,10 +815,10 @@ class FoundationMigrationToolTests {
                 if ("WSREP_NULL".equals(scenario)) when(row.wasNull()).thenReturn(true);
                 return row;
             }
-            if (sql.equals("SELECT DATABASE()")) return result(true, 0, Target.TEST.schema);
+            if (sql.equals("SELECT DATABASE()")) return result(true, 0, fixtureTarget().schema);
             if (sql.equals("SELECT VERSION()")) return result(true, 0,
                     schoolFixture() ? "10.4.32-MariaDB" : "10.11.20-MariaDB");
-            if (sql.equals("SELECT SUBSTRING_INDEX(USER(),'@',1)")) return result(true, 0, Target.TEST.user);
+            if (sql.equals("SELECT SUBSTRING_INDEX(USER(),'@',1)")) return result(true, 0, fixtureTarget().user);
             if (sql.equals("SELECT @@FOREIGN_KEY_CHECKS")) return result(true, 1, "1");
             if (sql.equals("SELECT @@GLOBAL.WSREP_ON")) {
                 wsrepDirectReads.incrementAndGet();
@@ -791,8 +888,8 @@ class FoundationMigrationToolTests {
             ResultSet rows = mock(ResultSet.class);
             when(rows.next()).thenReturn(true, false);
             boolean school = schoolFixture();
-            String[] fields = {school ? "10.4.32-MariaDB" : "10.11.20-MariaDB", school ? "3306" : "3307", Target.TEST.schema,
-                    "jobridge_test_migrator@localhost", school ? "C:/xampp/mysql/data/" : "C:/fixture/", "InnoDB", foreignKeys ? "1" : "0", "1",
+            String[] fields = {school ? "10.4.32-MariaDB" : "10.11.20-MariaDB", school ? "3306" : "3307", fixtureTarget().schema,
+                    fixtureTarget().user + "@localhost", school ? "C:/xampp/mysql/data/" : fixtureTarget() == Target.CD_IT ? "C:\\dev\\codex\\mariadb-isolated\\data\\" : "C:/fixture/", "InnoDB", foreignKeys ? "1" : "0", "1",
                     "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE",
                     "REPEATABLE-READ", "utf8mb4", "utf8mb4", "utf8mb4", "+09:00", autoCommit ? "1" : "0", "2", "1", "1"};
             when(rows.getString(anyInt())).thenAnswer(call -> fields[call.<Integer>getArgument(0) - 1]);

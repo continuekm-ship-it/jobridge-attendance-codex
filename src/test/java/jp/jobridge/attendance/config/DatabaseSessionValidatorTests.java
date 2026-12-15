@@ -14,6 +14,18 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class DatabaseSessionValidatorTests {
+    @Test void cdItMigrationExpectationIsExactAndSeparateFromBusinessAccounts() throws Exception {
+        var expected = DatabaseSessionValidator.cdItMigrationExpected();
+        assertEquals("jobridge_attendance_cd_it", expected.schema());
+        assertEquals("jobridge_cd_it_migrator@localhost", expected.account());
+        var connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+        assertThrows(DatabaseSessionValidator.Rejected.class,
+                () -> new DatabaseSessionValidator().validate(connection, new DatabaseSessionValidator.Expected(
+                        expected.version(), expected.schema(), "jobridge_cd_it_app@localhost",
+                        expected.dataDirectory(), expected.sqlModes(), expected.environment())));
+        org.mockito.Mockito.verify(connection, org.mockito.Mockito.never()).createStatement();
+    }
+
     static final DatabaseSessionValidator.Expected EXPECTED = new DatabaseSessionValidator.Expected(
             "10.11.fake-MariaDB", "fake_db", "fake_app@127.0.0.1", "C:/fake/data/",
             DatabaseSessionValidator.SQL_MODES);

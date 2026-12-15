@@ -3,11 +3,13 @@ package jp.jobridge.attendance.config;
 import java.sql.Connection;
 import java.sql.Driver;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.Properties;
 import java.util.Set;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -20,12 +22,17 @@ import jp.jobridge.attendance.config.ValidatingDataSource.C05Phase;
 import jp.jobridge.attendance.config.ValidatingDataSource.C05Reason;
 import jp.jobridge.attendance.config.ValidatingDataSource.C05Sql;
 import jp.jobridge.attendance.config.migration.FoundationMigrationTool.ConnectionRequest;
+import jp.jobridge.attendance.dto.StaffManagementResult.Status;
+import jp.jobridge.attendance.repository.AuthenticationStateRepository;
+import jp.jobridge.attendance.repository.StaffManagementRepository;
+import jp.jobridge.attendance.repository.StaffRepository;
 import org.springframework.core.env.Environment;
 
-/** Fixed runtime refusal and a package-local pool assembly path for injected drivers. */
+/** Fixed runtime refusal and pool assembly for separately scoped callers. */
 public final class DatabaseConnectionFactory {
     static final int CONNECT_TIMEOUT_SECONDS = 3;
     private static final int CONNECT_TIMEOUT_MILLIS = CONNECT_TIMEOUT_SECONDS * 1000;
+    static final DatabaseSessionValidator.Expected IMP02_CD_EXPECTED = DatabaseSessionValidator.cdExpected(false);
 
     private DatabaseConnectionFactory() { }
 
@@ -155,7 +162,8 @@ public final class DatabaseConnectionFactory {
     }
 
     static boolean isC05(String profile, String account) {
-        return "test".equals(profile) && "jobridge_test_migrator@localhost".equals(account);
+        return ("test".equals(profile) && "jobridge_test_migrator@localhost".equals(account))
+                || ("cd_it".equals(profile) && "jobridge_cd_it_migrator@localhost".equals(account));
     }
 
     private static ValidatingDataSource preparePool(String profile, String username, String password,
@@ -168,39 +176,192 @@ public final class DatabaseConnectionFactory {
         return preparePool(profile, username, password, expected, driver, false, stop);
     }
 
-    private static ValidatingDataSource preparePool(String profile, String username, String password,
+    static Imp02CdBusiness prepareImp02CdBusiness(String password, Driver driver, Clock clock) {
+        java.util.Objects.requireNonNull(clock);
+        return new Imp02CdBusiness(prepareImp02CdPool(password, driver, false, StaffManagementSql.imp02CdBusinessCatalog()),
+                clock);
+    }
+
+    /** The business callers get repository operations and never borrow a JDBC handle. */
+    static final class Imp02CdBusiness implements AutoCloseable {
+        private final ValidatingDataSource source;
+        private final StaffJdbcRepository repository;
+
+        private Imp02CdBusiness(ValidatingDataSource source, Clock clock) {
+            this.source = source;
+            repository = new StaffJdbcRepository(source, clock);
+        }
+
+        StaffRepository staff() { return repository; }
+        AuthenticationStateRepository authentication() { return repository; }
+        StaffManagementRepository management() { return repository; }
+
+        void checkConnection() throws SQLException {
+            try (var loan = source.getConnection()) {
+                if (loan.isClosed()) throw new SQLException("DATABASE_CONNECTION_REJECTED");
+            }
+        }
+
+        void requireHealthy() {
+            try {
+                source.requireMigrationHealthy();
+            } catch (IllegalStateException failure) {
+                throw new IllegalStateException("IMP02CD_SOURCE_STOPPED");
+            }
+        }
+
+        @Override public void close() {
+            try {
+                source.close();
+            } finally {
+                // A failed eviction can already have closed the source and consumed the shutdown exception.
+                if (source.migrationCleanupFailed()) throw new Imp02CdCleanupFailure();
+            }
+        }
+    }
+
+    static final class Imp02CdCleanupFailure extends IllegalStateException {
+        Imp02CdCleanupFailure() { super("IMP02CD_CONNECTION_CLEANUP_FAILED"); }
+    }
+
+    enum Imp02CdCleanup { NOT_OPENED, VERIFIED, FAILED }
+
+    record Imp02CdBootstrapResult(Status transaction, Imp02CdCleanup cleanup) {
+        Status status() {
+            return cleanup == Imp02CdCleanup.FAILED && (transaction == Status.SUCCESS || transaction == Status.DENIED)
+                    ? Status.COMMITTED_UNSAFE : transaction;
+        }
+    }
+
+    static Imp02CdBootstrapResult initializeImp02CdAdministrator(String password, Driver driver, String login, String name,
+            String hash, Clock clock) {
+        ValidatingDataSource source;
+        try {
+            source = prepareImp02CdPool(password, driver, false, StaffManagementSql.imp02CdBootstrapCatalog());
+        } catch (RuntimeException failure) {
+            return new Imp02CdBootstrapResult(Status.NOT_STARTED, Imp02CdCleanup.NOT_OPENED);
+        }
+        Status transaction = Status.NOT_STARTED;
+        Imp02CdCleanup cleanup = Imp02CdCleanup.VERIFIED;
+        try {
+            var repository = new StaffJdbcRepository(source, clock);
+            var requested = clock.instant();
+            transaction = Status.COMMIT_UNKNOWN;
+            transaction = repository.initializeFirstAdministrator(login, name, hash, requested);
+        } catch (RuntimeException failure) {
+            // Retain the status reached before the unexpected failure.
+        } finally {
+            try {
+                source.close();
+            } catch (RuntimeException failure) {
+                cleanup = Imp02CdCleanup.FAILED;
+            }
+        }
+        // Cleanup may have failed before close(), including during a failed physical connection validation.
+        if (source.migrationCleanupFailed()) cleanup = Imp02CdCleanup.FAILED;
+        return new Imp02CdBootstrapResult(transaction, cleanup);
+    }
+
+    static final String CD_VERIFY_STAFF = "SELECT id,login_id,name,role,is_active,must_change_password,"
+            + "failed_login_count,locked_until_epoch_ms,auth_version,version FROM staff WHERE login_id=?";
+    static final String CD_VERIFY_STAFF_COUNT = "SELECT COUNT(*) FROM staff";
+    static final String CD_VERIFY_ADMIN_COUNT = "SELECT COUNT(*) FROM staff WHERE role='ADMIN' AND is_active=1";
+    static final String CD_VERIFY_AUDIT_COUNT = "SELECT COUNT(*) FROM operation_logs";
+    static final String CD_VERIFY_WATERMARK = "SELECT COALESCE(MAX(id),0) FROM operation_logs";
+    static final String CD_VERIFY_AUDIT = "SELECT id,operation_type,result,reason_code FROM operation_logs"
+            + " WHERE id>? AND ((target_type='STAFF' AND target_id=?)"
+            + " OR (target_type IS NULL AND actor_type='STAFF' AND actor_id=?)) ORDER BY id LIMIT 33";
+
+    static ValidatingDataSource prepareImp02CdVerifier(String password, Driver driver) {
+        var login = new ApprovedJdbcOperations.Parameter("setString", String.class,
+                value -> ((String) value).matches("cd-[a-z0-9]{1,24}-(admin|peer|worker|created|initial-alt)"));
+        var watermark = new ApprovedJdbcOperations.Parameter("setLong", Long.class, value -> (long) value >= 0);
+        var actorId = new ApprovedJdbcOperations.Parameter("setLong", Long.class, value -> (long) value > 0);
+        var targetId = new ApprovedJdbcOperations.Parameter("setString", String.class, value -> {
+            try { return Long.toString(Long.parseLong((String) value)).equals(value) && Long.parseLong((String) value) > 0; }
+            catch (NumberFormatException failure) { return false; }
+        });
+        var catalog = new ApprovedJdbcOperations(Map.of(
+                CD_VERIFY_STAFF, List.of(login), CD_VERIFY_STAFF_COUNT, List.of(), CD_VERIFY_ADMIN_COUNT, List.of(),
+                CD_VERIFY_AUDIT_COUNT, List.of(), CD_VERIFY_WATERMARK, List.of(),
+                CD_VERIFY_AUDIT, List.of(watermark, targetId, actorId)));
+        return prepareImp02CdPool(password, driver, true, catalog);
+    }
+
+    static void closeImp02CdVerifier(ValidatingDataSource source) {
+        try { source.close(); }
+        finally { if (source.migrationCleanupFailed()) throw new Imp02CdCleanupFailure(); }
+    }
+
+    private static ValidatingDataSource prepareImp02CdPool(String password, Driver driver, boolean verify,
+            ApprovedJdbcOperations operations) {
+        String username = verify ? DatabaseConnectionValidator.CD_VERIFY : DatabaseConnectionValidator.CD_APP;
+        String url = DatabaseConnectionValidator.CD_URL;
+        DatabaseConnectionValidator.validateCdConnection(url, username, password, verify);
+        if (driver == null) throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INVALID_EXPECTATION);
+        return assemblePool(url, username, password, DatabaseSessionValidator.cdExpected(verify), driver,
+                new ValidatingDataSource.Stop(), false, true, operations);
+    }
+
+    static ValidatingDataSource preparePool(String profile, String username, String password,
             DatabaseSessionValidator.Expected expected, Driver driver, boolean migration, ValidatingDataSource.Stop stop) {
-        if (!"dev".equals(profile) && !"test".equals(profile)) {
+        boolean cdIt = "cd_it".equals(profile);
+        if (!"dev".equals(profile) && !"test".equals(profile) && !cdIt) {
             throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.INVALID_PROFILE);
         }
         if (expected == null || expected.environment() == null) {
             throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INVALID_EXPECTATION);
         }
         var environment = expected.environment();
+        if (cdIt && (!migration || environment != DatabaseEnvironment.HOME
+                || !expected.equals(DatabaseSessionValidator.cdItMigrationExpected()))) {
+            throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.POLICY_UNAPPROVED);
+        }
         if (environment == DatabaseEnvironment.SCHOOL && (!migration || !"test".equals(profile)
                 || !environment.matchesSchoolServer(expected.version(), expected.dataDirectory())
                 || !"jobridge_test_migrator@localhost".equals(expected.account()))) {
             throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.POLICY_UNAPPROVED);
         }
-        String schema = "jobridge_attendance_" + profile;
+        String schema = cdIt ? "jobridge_attendance_cd_it" : "jobridge_attendance_" + profile;
         String accountBase = "jobridge_" + profile;
         String principal = accountBase + (migration ? "_migrator" : "_app");
-        String url = environment.url(profile);
+        String url = cdIt ? "jdbc:mariadb://127.0.0.1:3307/jobridge_attendance_cd_it" : environment.url(profile);
         var allowed = new DatabaseConnectionValidator.AllowedConnection(
                 url, principal, accountBase + (migration ? "_app" : "_migrator"));
-        DatabaseConnectionValidator.validateConnection(allowed, url, username, password, environment);
+        if (cdIt) {
+            if (password == null || password.isBlank()) {
+                throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.MISSING_CONNECTION_SETTING);
+            }
+            if (!principal.equals(username)) {
+                throw new DatabaseConnectionValidator.Rejected(DatabaseConnectionValidator.Reason.USERNAME_NOT_ALLOWED);
+            }
+        } else DatabaseConnectionValidator.validateConnection(allowed, url, username, password, environment);
         if (expected == null || driver == null || !schema.equals(expected.schema())
                 || expected.account() == null
-                || !expected.account().matches(principal + "@[A-Za-z0-9][A-Za-z0-9.:-]*")
+                || !(cdIt ? "jobridge_cd_it_migrator@localhost".equals(expected.account())
+                        : expected.account().matches(principal + "@[A-Za-z0-9][A-Za-z0-9.:-]*"))
                 || expected.version() == null || expected.version().isBlank()
                 || expected.dataDirectory() == null || expected.dataDirectory().isBlank()
                 || !DatabaseSessionValidator.SQL_MODES.equals(expected.sqlModes())) {
             throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INVALID_EXPECTATION);
         }
 
+        return assemblePool(url, principal, password, expected, driver, stop,
+                migration && isC05(profile, expected.account()), false, migration ? null : ApprovedJdbcOperations.APPLICATION);
+    }
+
+    private static ValidatingDataSource assemblePool(String url, String principal, String password,
+            DatabaseSessionValidator.Expected expected, Driver driver, ValidatingDataSource.Stop stop,
+            boolean c05, boolean dedicated, ApprovedJdbcOperations operations) {
         HikariConfig config = prepareConfiguration();
-        boolean c05 = migration && isC05(profile, expected.account());
-        MigrationPhysical migrationPhysical = c05 ? new MigrationPhysical(stop) : null;
+        if (dedicated) {
+            config.setMaximumPoolSize(2);
+            config.setMinimumIdle(0);
+            // The first loan performs validation; Hikari need not open and discard a startup connection.
+            config.setInitializationFailTimeout(-1);
+        }
+        boolean trackPhysical = c05 || dedicated;
+        MigrationPhysical migrationPhysical = trackPhysical ? new MigrationPhysical(stop) : null;
         Properties driverProperties = new Properties();
         driverProperties.putAll(config.getDataSourceProperties());
         driverProperties.setProperty("user", principal);
@@ -209,20 +370,31 @@ public final class DatabaseConnectionFactory {
         var physical = new ValidatingDataSource(
                 () -> migrationPhysical == null ? initializePhysical(driver, url, driverProperties, expected, stop, null)
                         : migrationPhysical.open(driver, url, driverProperties, expected),
-                expected, connection -> { }, () -> { }, false, null, stop, c05);
+                expected, connection -> { }, () -> { }, false, null, stop, trackPhysical);
         config.setDataSource(physical);
         // Lazy construction permits cleanup even when pool startup subsequently fails.
         var pool = new HikariDataSource();
         config.copyStateTo(pool);
-        Runnable shutdown = c05 ? () -> {
+        Runnable shutdown = trackPhysical ? () -> {
             try {
                 migrationPhysical.shutdown(pool);
+            } catch (C05SourceFailure failure) {
+                if (c05) throw failure;
+                if (failure.shutdownFailed()) throw new Imp02CdCleanupFailure();
             } finally {
                 driverProperties.remove("password");
             }
         } : pool::close;
+        Consumer<Connection> evict = !dedicated ? pool::evictConnection : ignored -> {
+            stop.migrationFailed();
+            // Mark borrowed entries before their logical close. Immediate owner eviction
+            // detaches the pool entry before Hikari can finish resetting the borrowed proxy.
+            pool.getHikariPoolMXBean().softEvictConnections();
+        };
+        // Reuse the existing stop-on-inspection-failure mode. A non-null catalog still selects
+        // business JDBC guards and transactions, including for the isolated bootstrap catalog.
         return new ValidatingDataSource(pool::getConnection, expected,
-                pool::evictConnection, shutdown, true, migration ? null : ApprovedJdbcOperations.APPLICATION, stop, c05);
+                evict, shutdown, true, operations, stop, trackPhysical);
     }
 
     private static Connection initializePhysical(Driver driver, String url, Properties properties,

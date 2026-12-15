@@ -31,6 +31,10 @@ final class DatabaseConnectionValidator {
             name("spring.sql.init.enabled"), "false",
             name("spring.sql.init.mode"), "never");
     private static final Pattern LOOPBACK_URL = Pattern.compile("jdbc:mariadb://127[.]0[.]0[.]1:3307/[a-zA-Z0-9_]+");
+    static final String CD_SCHEMA = "jobridge_attendance_cd_it";
+    static final String CD_URL = "jdbc:mariadb://127.0.0.1:3307/" + CD_SCHEMA;
+    static final String CD_APP = "jobridge_cd_it_app";
+    static final String CD_VERIFY = "jobridge_cd_it_verify";
 
     void validate(Environment environment) {
         String profile = resolveProfile(environment);
@@ -103,11 +107,18 @@ final class DatabaseConnectionValidator {
         require(hasText(url) && hasText(username) && hasText(password), Reason.MISSING_CONNECTION_SETTING);
         boolean validUrl = environment == DatabaseEnvironment.HOME ? LOOPBACK_URL.matcher(url).matches()
                 : DatabaseEnvironment.SCHOOL.url("test").equals(url);
-        require(allowed.url().equals(url) && validUrl, Reason.URL_NOT_ALLOWED);
+        require(allowed.url().equals(url) && validUrl && !CD_URL.equals(url), Reason.URL_NOT_ALLOWED);
         require(allowed.username().equals(username) && username.codePoints().noneMatch(Character::isWhitespace)
                 && !"root".equalsIgnoreCase(username) && !username.equals(allowed.migrationUsername())
+                && !CD_APP.equals(username) && !CD_VERIFY.equals(username)
                 && (environment == DatabaseEnvironment.HOME || "jobridge_test_migrator".equals(username)),
                 Reason.USERNAME_NOT_ALLOWED);
+    }
+
+    static void validateCdConnection(String url, String username, String password, boolean verify) {
+        require(CD_URL.equals(url), Reason.URL_NOT_ALLOWED);
+        require((verify ? CD_VERIFY : CD_APP).equals(username), Reason.USERNAME_NOT_ALLOWED);
+        require(hasText(password), Reason.MISSING_CONNECTION_SETTING);
     }
 
     private static boolean within(ConfigurationPropertyName property, ConfigurationPropertyName prefix) {

@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>打刻端末管理 | JOBRIDGE</title>
+<style>body{font-family:sans-serif;margin:2rem;color:#182435}table{border-collapse:collapse;width:100%;max-width:50rem}th,td{border:1px solid #cad5e0;padding:.7rem;text-align:left}button{margin-top:1rem;padding:.6rem}</style></head><body><main><h1>打刻端末管理</h1>
+<p>資格状態の表示のみ。受付許可・復旧を意味しません。</p><table><thead><tr><th>端末名</th><th>有効期限（JST）</th><th>資格状態</th></tr></thead><tbody>
+<tr th:if="${terminals == null or #lists.isEmpty(terminals)}"><td>未確認</td><td>―</td><td>未確認</td></tr>
+<tr th:each="terminal : ${terminals}"><td th:text="${terminal.name()}"></td><td th:text="${terminal.expiry()}"></td><td th:text="${terminal.status()}"></td></tr></tbody></table>
+<button type="button" disabled>端末登録</button> <button type="button" disabled>資格更新</button> <button type="button" disabled>失効</button></main></body></html>

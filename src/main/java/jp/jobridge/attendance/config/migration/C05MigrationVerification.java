@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.internal.resolver.ChecksumCalculator;
 import jp.jobridge.attendance.config.DatabaseEnvironment;
+import jp.jobridge.attendance.config.migration.MigrationSafetyValidator.Target;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -90,15 +91,25 @@ final class C05MigrationVerification {
     private final Map<Key, Index> indexes;
     private final Map<String, Set<String>> identifiers;
     private final List<Migration> migrations;
+    private final String targetSchema;
+    private final String installedBy;
 
     private C05MigrationVerification(List<Table> tables, List<Column> columns, List<Constraint> constraints,
             List<Index> indexes, Map<String, Set<String>> identifiers, List<Migration> migrations) {
+        this(tables, columns, constraints, indexes, identifiers, migrations, SCHEMA, PRINCIPAL);
+    }
+
+    private C05MigrationVerification(List<Table> tables, List<Column> columns, List<Constraint> constraints,
+            List<Index> indexes, Map<String, Set<String>> identifiers, List<Migration> migrations,
+            String targetSchema, String installedBy) {
         this.tables = unique(tables, Table::name, "TABLE");
         this.columns = unique(columns, c -> new Key(c.table, c.name), "COLUMN");
         this.constraints = unique(constraints, c -> new Key(c.table, c.name), "CONSTRAINT");
         this.indexes = unique(indexes, i -> new Key(i.table, i.name), "INDEX");
         this.identifiers = identifiers;
         this.migrations = List.copyOf(migrations);
+        this.targetSchema = targetSchema;
+        this.installedBy = installedBy;
     }
 
     List<Table> businessTables() { return List.copyOf(tables.values()); }
@@ -108,9 +119,19 @@ final class C05MigrationVerification {
     List<Migration> migrations() { return migrations; }
 
     static C05MigrationVerification load(VerifiedMigrationResourceProvider resources) {
+        return load(resources, Target.TEST);
+    }
+
+    static C05MigrationVerification load(VerifiedMigrationResourceProvider resources, Target target) {
+        if (target == null || (target != Target.TEST && target != Target.CD_IT)) throw new Rejected("TARGET_NOT_ALLOWED");
         try (InputStream input = C05MigrationVerification.class.getResourceAsStream(RESOURCE)) {
             require(input != null, "EXPECTED_RESOURCE");
-            return decode(input.readNBytes(RESOURCE_SIZE + 1), resources);
+            var parsed = decode(input.readNBytes(RESOURCE_SIZE + 1), resources);
+            return new C05MigrationVerification(parsed.businessTables(), parsed.businessColumns(),
+                    parsed.businessConstraints().stream().map(c -> c.refSchema() == null ? c
+                            : new Constraint(c.table(), c.name(), c.kind(), c.columns(), target.schema, c.refTable(),
+                                    c.refColumns(), c.deleteRule(), c.updateRule(), c.expression())).toList(),
+                    parsed.businessIndexes(), parsed.identifiers, parsed.migrations, target.schema, target.user);
         } catch (Rejected failure) {
             throw failure;
         } catch (Exception failure) {
@@ -506,14 +527,14 @@ final class C05MigrationVerification {
                            CHARACTER_MAXIMUM_LENGTH,NUMERIC_PRECISION,NUMERIC_SCALE,DATETIME_PRECISION,
                            IS_NULLABLE,COLUMN_DEFAULT,EXTRA,CHARACTER_SET_NAME,COLLATION_NAME,GENERATION_EXPRESSION
                     FROM information_schema.COLUMNS
-                    WHERE TABLE_SCHEMA = 'jobridge_attendance_test'
-                    """, this::readColumn);
+                    WHERE TABLE_SCHEMA = '%s'
+                    """.formatted(targetSchema), this::readColumn);
             var constraintRows = readConstraints(connection);
             var indexRows = readIndexes(connection, environment);
             var rowCounts = new HashMap<String, Long>();
             for (String table : tables.keySet()) {
                 // These names are from the hashed resource and validated as identifiers during load.
-                var counts = query(connection, "SELECT COUNT(*) FROM `" + SCHEMA + "`.`" + table + "`",
+                var counts = query(connection, "SELECT COUNT(*) FROM `" + targetSchema + "`.`" + table + "`",
                         row -> row.getObject(1, Long.class));
                 require(counts.size() == 1 && counts.getFirst() != null, "ROW_COUNT_READ_" + table);
                 rowCounts.put(table, counts.getFirst());
@@ -521,9 +542,9 @@ final class C05MigrationVerification {
             var history = query(connection, """
                     SELECT installed_rank,version,description,type,script,checksum,installed_by,installed_on,
                            execution_time,success
-                    FROM jobridge_attendance_test.flyway_schema_history
+                    FROM %s.flyway_schema_history
                     ORDER BY installed_rank
-                    """, row -> new History(number(row, 1), row.getString(2), row.getString(3), row.getString(4),
+                    """.formatted(targetSchema), row -> new History(number(row, 1), row.getString(2), row.getString(3), row.getString(4),
                             row.getString(5), row.getObject(6, Integer.class), row.getString(7), row.getString(8),
                             row.getObject(9, Integer.class), flag(row, 10) == 1));
             return new Snapshot(tableRows, columnRows, constraintRows, indexRows, rowCounts, history);
@@ -534,14 +555,14 @@ final class C05MigrationVerification {
         }
     }
 
-    private static List<Table> readTables(Connection connection) throws SQLException {
+    private List<Table> readTables(Connection connection) throws SQLException {
         return query(connection, """
                 SELECT t.TABLE_NAME,t.TABLE_TYPE,t.ENGINE,t.TABLE_COLLATION,c.CHARACTER_SET_NAME
                 FROM information_schema.TABLES AS t
                 LEFT JOIN information_schema.COLLATION_CHARACTER_SET_APPLICABILITY AS c
                     ON c.COLLATION_NAME = t.TABLE_COLLATION
-                WHERE t.TABLE_SCHEMA = 'jobridge_attendance_test'
-                """, row -> new Table(row.getString(1), row.getString(2), lower(row.getString(3)), row.getString(4),
+                WHERE t.TABLE_SCHEMA = '%s'
+                """.formatted(targetSchema), row -> new Table(row.getString(1), row.getString(2), lower(row.getString(3)), row.getString(4),
                         row.getString(5)));
     }
 
@@ -611,29 +632,29 @@ final class C05MigrationVerification {
                 SELECT TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION,COLUMN_NAME,REFERENCED_TABLE_SCHEMA,
                        REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME,POSITION_IN_UNIQUE_CONSTRAINT
                 FROM information_schema.KEY_COLUMN_USAGE
-                WHERE CONSTRAINT_SCHEMA = 'jobridge_attendance_test'
-                  AND TABLE_SCHEMA = 'jobridge_attendance_test'
+                WHERE CONSTRAINT_SCHEMA = '%s'
+                  AND TABLE_SCHEMA = '%s'
                 ORDER BY TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION
-                """, row -> new KeyColumn(key(row), number(row, 3), row.getString(4), row.getString(5),
+                """.formatted(targetSchema, targetSchema), row -> new KeyColumn(key(row), number(row, 3), row.getString(4), row.getString(5),
                         row.getString(6), row.getString(7), row.getObject(8, Integer.class))), KeyColumn::key);
         var references = new HashMap<>(unique(query(connection, """
                 SELECT TABLE_NAME,CONSTRAINT_NAME,DELETE_RULE,UPDATE_RULE,REFERENCED_TABLE_NAME,
                        UNIQUE_CONSTRAINT_SCHEMA,MATCH_OPTION
                 FROM information_schema.REFERENTIAL_CONSTRAINTS
-                WHERE CONSTRAINT_SCHEMA = 'jobridge_attendance_test'
-                """, row -> new Reference(key(row), row.getString(3), row.getString(4), row.getString(5),
+                WHERE CONSTRAINT_SCHEMA = '%s'
+                """.formatted(targetSchema), row -> new Reference(key(row), row.getString(3), row.getString(4), row.getString(5),
                         row.getString(6), row.getString(7))), Reference::key, "FK"));
         var checks = new HashMap<>(unique(query(connection, """
                 SELECT TABLE_NAME,CONSTRAINT_NAME,CHECK_CLAUSE
                 FROM information_schema.CHECK_CONSTRAINTS
-                WHERE CONSTRAINT_SCHEMA = 'jobridge_attendance_test'
-                """, row -> new Check(key(row), row.getString(3))), Check::key, "CHECK"));
+                WHERE CONSTRAINT_SCHEMA = '%s'
+                """.formatted(targetSchema), row -> new Check(key(row), row.getString(3))), Check::key, "CHECK"));
         var result = query(connection, """
                 SELECT TABLE_NAME,CONSTRAINT_NAME,CONSTRAINT_TYPE
                 FROM information_schema.TABLE_CONSTRAINTS
-                WHERE CONSTRAINT_SCHEMA = 'jobridge_attendance_test'
-                  AND TABLE_SCHEMA = 'jobridge_attendance_test'
-                """, row -> {
+                WHERE CONSTRAINT_SCHEMA = '%s'
+                  AND TABLE_SCHEMA = '%s'
+                """.formatted(targetSchema, targetSchema), row -> {
                     var key = key(row);
                     String kind = switch (row.getString(3)) {
                         case "PRIMARY KEY" -> "PK";
@@ -668,7 +689,7 @@ final class C05MigrationVerification {
             var part = keys.get(i);
             require(part.ordinal == i + 1 && part.column != null, "KEY_ORDINAL_" + identity);
             if (foreign) {
-                require(SCHEMA.equals(part.refSchema) && SCHEMA.equals(ref.uniqueSchema)
+                require(targetSchema.equals(part.refSchema) && targetSchema.equals(ref.uniqueSchema)
                         && Objects.equals(part.refTable, ref.refTable) && part.refColumn != null
                         && Objects.equals(part.refOrdinal, i + 1) && "NONE".equals(ref.matchOption),
                         "FK_REFERENCE_" + identity);
@@ -678,7 +699,7 @@ final class C05MigrationVerification {
             }
         }
         return new Constraint(key.table, key.name, kind, keys.stream().map(KeyColumn::column).toList(),
-                foreign ? SCHEMA : null, foreign ? ref.refTable : null,
+                foreign ? targetSchema : null, foreign ? ref.refTable : null,
                 foreign ? keys.stream().map(KeyColumn::refColumn).toList() : List.of(),
                 foreign ? ref.deleteRule : null, foreign ? ref.updateRule : null, null);
     }
@@ -686,14 +707,14 @@ final class C05MigrationVerification {
     private record IndexRow(Key key, boolean unique, String type, String comment, String indexComment,
             String ignored, IndexPart part) { }
 
-    private static List<Index> readIndexes(Connection connection, DatabaseEnvironment environment) throws SQLException {
+    private List<Index> readIndexes(Connection connection, DatabaseEnvironment environment) throws SQLException {
         String sql = """
                 SELECT TABLE_NAME,INDEX_NAME,NON_UNIQUE,INDEX_TYPE,COMMENT,INDEX_COMMENT,IGNORED,
                        SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,PACKED
                 FROM information_schema.STATISTICS
-                WHERE TABLE_SCHEMA = 'jobridge_attendance_test' AND INDEX_SCHEMA = 'jobridge_attendance_test'
+                WHERE TABLE_SCHEMA = '%s' AND INDEX_SCHEMA = '%s'
                 ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX
-                """;
+                """.formatted(targetSchema, targetSchema);
         // MariaDB 10.4.32 has no ignored-index feature (introduced in 10.6).
         // SCHOOL is the fixed, independently verified server contract, not a fallback on SQL errors.
         if (environment == DatabaseEnvironment.SCHOOL) {
@@ -821,7 +842,7 @@ final class C05MigrationVerification {
             String description = migration.script.substring(6, migration.script.length() - 4).replace('_', ' ');
             require(row.rank == i + 1 && version.equals(row.version) && row.success
                     && "SQL".equals(row.type) && migration.historyScript.equals(row.script)
-                    && description.equals(row.description) && PRINCIPAL.equals(row.installedBy)
+                    && description.equals(row.description) && installedBy.equals(row.installedBy)
                     && row.installedOn != null && !row.installedOn.isBlank()
                     && row.executionTime != null && row.executionTime >= 0, "HISTORY_ROW_V" + version);
             require(Objects.equals(migration.checksum, row.checksum), "HISTORY_CHECKSUM_V" + version);

@@ -1,13 +1,68 @@
 package jp.jobridge.attendance.config;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class StaffManagementSqlTests {
+    @Test void dedicatedCatalogsRejectUnapprovedBindingsBeforeDriverCalls() throws Exception {
+        var raw = mock(Connection.class);
+        var loan = mock(ValidatingDataSource.Loan.class);
+        var driverStatement = mock(PreparedStatement.class);
+        when(raw.prepareStatement(anyString())).thenReturn(driverStatement);
+        try (var lookup = StaffManagementSql.imp02CdBusinessCatalog().prepare(raw, StaffJdbcSql.BY_ID, loan);
+                var insert = StaffManagementSql.imp02CdBootstrapCatalog().prepare(raw, StaffManagementSql.INSERT, loan)) {
+            assertThrows(SQLFeatureNotSupportedException.class, () -> lookup.setInt(1, 2));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> lookup.setLong(1, 0));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> lookup.setLong(2, 2));
+            assertThrows(SQLFeatureNotSupportedException.class, lookup::executeQuery);
+            assertThrows(SQLFeatureNotSupportedException.class, () -> insert.setString(4, "STAFF"));
+            assertThrows(SQLFeatureNotSupportedException.class, insert::executeUpdate);
+            insert.setString(4, "ADMIN");
+        }
+        verify(driverStatement).setString(4, "ADMIN");
+        verify(driverStatement, never()).setInt(anyInt(), anyInt());
+        verify(driverStatement, never()).setLong(anyInt(), anyLong());
+        verify(driverStatement, never()).executeQuery();
+        verify(driverStatement, never()).executeUpdate();
+    }
+
+    @Test void dedicatedCatalogsAdmitOnlyTheirFixedTemplates() throws Exception {
+        var raw = mock(Connection.class);
+        var loan = mock(ValidatingDataSource.Loan.class);
+        when(raw.prepareStatement(anyString())).thenReturn(mock(PreparedStatement.class));
+        var business = StaffManagementSql.imp02CdBusinessCatalog();
+        var bootstrap = StaffManagementSql.imp02CdBootstrapCatalog();
+        var bootstrapSql = Set.of(StaffManagementSql.LOCK_ALL, StaffManagementSql.LOCK_LOGIN,
+                StaffManagementSql.INSERT, StaffManagementSql.BOOTSTRAP_AUDIT);
+        var candidates = StaffManagementSql.combinedTemplates().keySet();
+        assertEquals(31, candidates.size());
+        for (String sql : candidates) {
+            assertThrows(SQLFeatureNotSupportedException.class,
+                    () -> ApprovedJdbcOperations.APPLICATION.prepare(raw, sql, loan));
+            if (StaffManagementSql.BOOTSTRAP_AUDIT.equals(sql)) {
+                assertThrows(SQLFeatureNotSupportedException.class, () -> business.prepare(raw, sql, loan));
+            } else {
+                assertNotNull(business.prepare(raw, sql, loan));
+            }
+            if (bootstrapSql.contains(sql)) {
+                assertNotNull(bootstrap.prepare(raw, sql, loan));
+            } else {
+                assertThrows(SQLFeatureNotSupportedException.class, () -> bootstrap.prepare(raw, sql, loan));
+            }
+        }
+        for (var catalog : List.of(business, bootstrap)) {
+            assertThrows(SQLFeatureNotSupportedException.class, () -> catalog.prepare(raw, "SELECT 1", loan));
+            assertThrows(SQLFeatureNotSupportedException.class,
+                    () -> catalog.prepare(raw, StaffManagementSql.LOCK_ALL + " ", loan));
+        }
+    }
+
     @Test void candidateCatalogDoesNotRegisterApplicationSql() throws Exception {
         var connection=mock(Connection.class); var loan=mock(ValidatingDataSource.Loan.class);
         for(String sql:StaffManagementSql.templates().keySet()) assertThrows(SQLFeatureNotSupportedException.class,()->ApprovedJdbcOperations.APPLICATION.prepare(connection,sql,loan));

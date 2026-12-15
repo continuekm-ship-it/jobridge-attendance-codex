@@ -26,7 +26,8 @@ final class MigrationSafetyValidator {
     enum Mode { MIGRATE, VALIDATE }
     enum Target {
         DEV("jobridge_attendance_dev", "jobridge_dev_migrator"),
-        TEST("jobridge_attendance_test", "jobridge_test_migrator");
+        TEST("jobridge_attendance_test", "jobridge_test_migrator"),
+        CD_IT("jobridge_attendance_cd_it", "jobridge_cd_it_migrator");
         final String schema;
         final String user;
         Target(String schema, String user) { this.schema = schema; this.user = user; }
@@ -42,6 +43,7 @@ final class MigrationSafetyValidator {
     static Target target(String input) {
         if ("dev".equals(input)) return Target.DEV;
         if ("test".equals(input)) return Target.TEST;
+        if ("cd_it".equals(input)) return Target.CD_IT;
         throw rejected("MIGRATION_TARGET_NOT_ALLOWED");
     }
 
@@ -52,6 +54,7 @@ final class MigrationSafetyValidator {
 
     static void checkInput(Target target, String url, String user, String password, DatabaseEnvironment environment) {
         if (target == null || environment == null || (environment == DatabaseEnvironment.SCHOOL && target != Target.TEST)
+                || (target == Target.CD_IT && environment != DatabaseEnvironment.HOME)
                 || !(environment == DatabaseEnvironment.HOME ? target.url() : environment.url("test")).equals(url)
                 || !target.user.equals(user) || password == null || password.isBlank()) {
             throw rejected("MIGRATION_INPUT_NOT_ALLOWED");

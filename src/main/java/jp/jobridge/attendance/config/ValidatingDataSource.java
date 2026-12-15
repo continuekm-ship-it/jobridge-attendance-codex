@@ -1011,7 +1011,9 @@ final class ValidatingDataSource extends AbstractDataSource implements AutoClose
                     }
                     switch (name) {
                         case "setCatalog":
-                            if (!C05_SCHEMA.equals(args[0]) || !C05_SCHEMA.equals(expected.schema())) {
+                            if (!(C05_SCHEMA.equals(expected.schema())
+                                    || "jobridge_attendance_cd_it".equals(expected.schema()))
+                                    || !expected.schema().equals(args[0])) {
                                 throw new MigrationRejected(C05Reason.CATALOG);
                             }
                             loan.check();

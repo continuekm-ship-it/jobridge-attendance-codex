@@ -34,6 +34,31 @@ import jp.jobridge.attendance.config.migration.C05MigrationVerification.Snapshot
 import jp.jobridge.attendance.config.migration.C05MigrationVerification.Table;
 
 class C05MigrationVerificationTests {
+    @Test void closedCdItTargetReusesTheVerifiedC05Inventory() {
+        var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
+        var verification = C05MigrationVerification.load(resources, MigrationSafetyValidator.Target.CD_IT);
+        assertEquals(14, verification.businessTables().size());
+        assertEquals(136, verification.businessColumns().size());
+        assertTrue(verification.businessConstraints().stream().filter(c -> c.refSchema() != null)
+                .allMatch(c -> "jobridge_attendance_cd_it".equals(c.refSchema())));
+    }
+
+    @Test void cdItChecksActualTableQueriesAndAllMetadataAgainstDedicatedSchema() throws SQLException {
+        var dedicated = C05MigrationVerification.load(resources, MigrationSafetyValidator.Target.CD_IT);
+        var snapshot = fixture(dedicated);
+        var queries = new ArrayList<String>();
+        BiConsumer<String, List<Object[]>> capture = (sql, data) -> {
+            assertFalse(sql.contains("jobridge_attendance_test"));
+            assertTrue(sql.contains("jobridge_attendance_cd_it"));
+            queries.add(sql);
+        };
+        dedicated.requireEmpty(source(snapshot, true, capture));
+        assertThrows(Rejected.class, () -> dedicated.requireEmpty(source(snapshot, false, capture)));
+        dedicated.verify(dedicated.read(source(snapshot, false, capture)));
+        assertEquals(3, queries.stream().filter(q -> q.contains("information_schema.TABLES")).count());
+        assertEquals(14, queries.stream().filter(q -> q.startsWith("SELECT COUNT(*)")).count());
+    }
+
     private static final String HISTORY = "flyway_schema_history";
     private static final String SCHEMA = "jobridge_attendance_test";
     private static VerifiedMigrationResourceProvider resources;
@@ -355,7 +380,8 @@ class C05MigrationVerificationTests {
             String script = migration.script();
             history.add(new History(history.size() + 1, script.substring(1, 4),
                     script.substring(6, script.length() - 4).replace('_', ' '), "SQL", "db/migration/" + script,
-                    migration.checksum(), "jobridge_test_migrator", "2000-01-01 00:00:00", 0, true));
+                    migration.checksum(), verifier.businessConstraints().stream().anyMatch(c -> "jobridge_attendance_cd_it".equals(c.refSchema()))
+                            ? "jobridge_cd_it_migrator" : "jobridge_test_migrator", "2000-01-01 00:00:00", 0, true));
         }
         var columns = new ArrayList<>(verifier.businessColumns());
         columns.addAll(List.of(
@@ -502,7 +528,7 @@ class C05MigrationVerificationTests {
             });
         } else if (sql.contains("information_schema.REFERENTIAL_CONSTRAINTS")) {
             snapshot.constraints().stream().filter(c -> "FK".equals(c.kind())).forEach(c -> data.add(
-                    new Object[]{c.table(), c.name(), c.deleteRule(), c.updateRule(), c.refTable(), SCHEMA, "NONE"}));
+                    new Object[]{c.table(), c.name(), c.deleteRule(), c.updateRule(), c.refTable(), c.refSchema(), "NONE"}));
         } else if (sql.contains("information_schema.CHECK_CONSTRAINTS")) {
             snapshot.constraints().stream().filter(c -> "CHECK".equals(c.kind())).forEach(c -> data.add(
                     new Object[]{c.table(), c.name(), "(" + c.expression() + ")"}));
@@ -513,10 +539,11 @@ class C05MigrationVerificationTests {
                     part.prefix(), part.packed()})));
         } else if (sql.startsWith("SELECT COUNT(*)")) {
             String[] identifier = sql.split("`");
-            assertEquals(SCHEMA, identifier[1]);
+            assertEquals(snapshot.constraints().stream().anyMatch(c -> "jobridge_attendance_cd_it".equals(c.refSchema()))
+                    ? "jobridge_attendance_cd_it" : SCHEMA, identifier[1]);
             assertTrue(snapshot.rowCounts().containsKey(identifier[3]));
             data.add(new Object[]{snapshot.rowCounts().get(identifier[3])});
-        } else if (sql.contains(SCHEMA + "." + HISTORY)) {
+        } else if (sql.contains(SCHEMA + "." + HISTORY) || sql.contains("jobridge_attendance_cd_it." + HISTORY)) {
             snapshot.history().forEach(h -> data.add(new Object[]{h.rank(), h.version(), h.description(), h.type(),
                     h.script(), h.checksum(), h.installedBy(), h.installedOn(), h.executionTime(), h.success() ? 1 : 0}));
         } else {

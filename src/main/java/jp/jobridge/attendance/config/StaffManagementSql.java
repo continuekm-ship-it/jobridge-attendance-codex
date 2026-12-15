@@ -8,7 +8,7 @@ import java.util.function.Predicate;
 import jp.jobridge.attendance.service.StaffInputPolicy;
 import jp.jobridge.attendance.repository.StaffManagementRepository.Action;
 
-/** Separate candidate catalog. APPLICATION remains empty; no activation or pool changes. */
+/** Staff SQL candidates and allowlists for the dedicated IMP-02C/D pools. */
 final class StaffManagementSql {
     private StaffManagementSql() {}
     // Candidate: full primary-index locking scan under validated InnoDB RR, including empty range.
@@ -85,5 +85,22 @@ final class StaffManagementSql {
     }
     static ApprovedJdbcOperations combinedCandidateCatalog() {
         return new ApprovedJdbcOperations(combinedTemplates());
+    }
+
+    static ApprovedJdbcOperations imp02CdBusinessCatalog() {
+        var business = new HashMap<>(combinedTemplates());
+        business.remove(BOOTSTRAP_AUDIT);
+        return new ApprovedJdbcOperations(business);
+    }
+
+    static ApprovedJdbcOperations imp02CdBootstrapCatalog() {
+        var management = templates();
+        var insert = new java.util.ArrayList<>(management.get(INSERT));
+        insert.set(3, txt("ADMIN"::equals));
+        return new ApprovedJdbcOperations(Map.of(
+                LOCK_ALL, management.get(LOCK_ALL),
+                LOCK_LOGIN, management.get(LOCK_LOGIN),
+                INSERT, insert,
+                BOOTSTRAP_AUDIT, management.get(BOOTSTRAP_AUDIT)));
     }
 }

@@ -11,6 +11,18 @@ import jp.jobridge.attendance.config.ValidatingDataSource.C05Jdbc;
 
 /** 接続済みセッションの検証。C-02Aでは偽JDBC接続だけで使用する。 */
 final class DatabaseSessionValidator {
+    private static final String CD_VERSION = "10.11.20-MariaDB";
+    private static final String CD_DATA_DIRECTORY = "C:\\dev\\codex\\mariadb-isolated\\data\\";
+
+    static Expected cdExpected(boolean verify) {
+        String username = verify ? DatabaseConnectionValidator.CD_VERIFY : DatabaseConnectionValidator.CD_APP;
+        return new Expected(CD_VERSION, DatabaseConnectionValidator.CD_SCHEMA, username + "@localhost",
+                CD_DATA_DIRECTORY, SQL_MODES, DatabaseEnvironment.HOME);
+    }
+    static Expected cdItMigrationExpected() {
+        return new Expected(CD_VERSION, "jobridge_attendance_cd_it", "jobridge_cd_it_migrator@localhost",
+                CD_DATA_DIRECTORY, SQL_MODES, DatabaseEnvironment.HOME);
+    }
     private static final String INSPECT_SQL = """
             SELECT VERSION(), @@port, DATABASE(), CURRENT_USER(), @@global.datadir,
                    @@session.default_storage_engine, @@session.foreign_key_checks,
@@ -151,6 +163,14 @@ final class DatabaseSessionValidator {
                 && hasText(expected.account()) && hasText(expected.dataDirectory()) && expected.environment() != null
                 && SQL_MODES.equals(expected.sqlModes()), Reason.INVALID_EXPECTATION);
         boolean school = expected.environment() == DatabaseEnvironment.SCHOOL;
+        if (DatabaseConnectionValidator.CD_SCHEMA.equals(expected.schema())
+                || cdExpected(false).account().equals(expected.account()) || cdExpected(true).account().equals(expected.account())) {
+            require(expected.equals(cdExpected(false)) || expected.equals(cdExpected(true))
+                    || expected.equals(cdItMigrationExpected()), Reason.INVALID_EXPECTATION);
+        }
+        if ("jobridge_cd_it_migrator@localhost".equals(expected.account())) {
+            require(expected.equals(cdItMigrationExpected()), Reason.INVALID_EXPECTATION);
+        }
         require(!school || (expected.environment().matchesSchoolServer(expected.version(), expected.dataDirectory())
                 && "jobridge_attendance_test".equals(expected.schema())
                 && Set.of("jobridge_test_app@localhost", "jobridge_test_migrator@localhost").contains(expected.account())),

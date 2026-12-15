@@ -13,6 +13,35 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.Environment;
 
 class DatabaseConnectionFactoryTests {
+    @Test void cdItMigrationPoolRequiresTheExactDedicatedIdentity() {
+        var expected = DatabaseSessionValidator.cdItMigrationExpected();
+        var driver = org.mockito.Mockito.mock(java.sql.Driver.class);
+        assertDoesNotThrow(() -> {
+            var source = DatabaseConnectionFactory.preparePool("cd_it", "jobridge_cd_it_migrator", "fixture-only",
+                    expected, driver, true, new ValidatingDataSource.Stop());
+            source.close();
+        });
+        var wrong = new DatabaseSessionValidator.Expected(expected.version(), expected.schema(),
+                "jobridge_cd_it_app@localhost", expected.dataDirectory(), expected.sqlModes(), expected.environment());
+        assertThrows(RuntimeException.class, () -> DatabaseConnectionFactory.preparePool(
+                "cd_it", "jobridge_cd_it_app", "fixture-only", wrong, driver, true,
+                new ValidatingDataSource.Stop()));
+    }
+
+    @Test void cdItRejectsWrongUsernameAndBlankPasswordBeforeDriver() {
+        var driver = mock(Driver.class);
+        var expected = DatabaseSessionValidator.cdItMigrationExpected();
+        for (String user : new String[]{null, "", "root", "jobridge_test_migrator", "jobridge_cd_it_app", "jobridge_cd_it_verify"}) {
+            assertThrows(DatabaseConnectionValidator.Rejected.class, () -> DatabaseConnectionFactory.preparePool(
+                    "cd_it", user, "fixture-only", expected, driver, true, new ValidatingDataSource.Stop()));
+        }
+        for (String password : new String[]{null, "", "  ", "\t"}) {
+            assertThrows(DatabaseConnectionValidator.Rejected.class, () -> DatabaseConnectionFactory.preparePool(
+                    "cd_it", "jobridge_cd_it_migrator", password, expected, driver, true, new ValidatingDataSource.Stop()));
+        }
+        verifyNoInteractions(driver);
+    }
+
     @Test
     void c05Rev04_onlyTheFixedTestMigratorQualifies() {
         assertTrue(DatabaseConnectionFactory.isC05("test", "jobridge_test_migrator@localhost"));

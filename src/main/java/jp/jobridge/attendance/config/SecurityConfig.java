@@ -6,6 +6,14 @@ import jakarta.servlet.SessionTrackingMode;
 import jp.jobridge.attendance.repository.AuthenticationStateRepository;
 import jp.jobridge.attendance.repository.StaffRepository;
 import jp.jobridge.attendance.repository.StaffManagementRepository;
+import jp.jobridge.attendance.repository.UserRepository;
+import jp.jobridge.attendance.repository.ScheduleRepository;
+import jp.jobridge.attendance.repository.AttendanceRepository;
+import jp.jobridge.attendance.repository.AttendanceQueryRepository;
+import jp.jobridge.attendance.service.AttendanceQueryService;
+import jp.jobridge.attendance.service.AttendanceService;
+import jp.jobridge.attendance.service.ScheduleService;
+import jp.jobridge.attendance.service.UserService;
 import jp.jobridge.attendance.service.StaffManagementService;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -86,6 +94,43 @@ public class SecurityConfig {
         return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
     }
 
+    // No concrete UserRepository or DB connection is registered here.
+    @Bean UserService userService(ObjectProvider<UserRepository> repository, SessionService sessions, Clock clock) {
+        return new UserService(repository.getIfAvailable(), sessions, clock);
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> userManagementAccess(UserService service) {
+        var policy = new PermissionAuthorizationManager(Permission.MANAGE_USERS);
+        return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
+    }
+
+    // No concrete ScheduleRepository or DB connection is registered here.
+    @Bean ScheduleService scheduleService(ObjectProvider<ScheduleRepository> repository, SessionService sessions, Clock clock) {
+        return new ScheduleService(repository.getIfAvailable(), sessions, clock);
+    }
+    private static AuthorizationManager<RequestAuthorizationContext> scheduleManagementAccess(ScheduleService service) {
+        var policy = new PermissionAuthorizationManager(Permission.MANAGE_SCHEDULES);
+        return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
+    }
+
+    // No concrete AttendanceRepository or DB connection is registered here.
+    @Bean AttendanceService attendanceService(ObjectProvider<AttendanceRepository> repository, SessionService sessions, Clock clock) {
+        return new AttendanceService(repository.getIfAvailable(), sessions, clock);
+    }
+    private static AuthorizationManager<RequestAuthorizationContext> attendanceAccess(AttendanceService service, Permission permission) {
+        var policy = new PermissionAuthorizationManager(permission);
+        return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
+    }
+
+    // Read-only query contract; no concrete DB bean or fallback.
+    @Bean AttendanceQueryService attendanceQueryService(ObjectProvider<AttendanceQueryRepository> repository, SessionService sessions, Clock clock) {
+        return new AttendanceQueryService(repository.getIfAvailable(), sessions, clock);
+    }
+    private static AuthorizationManager<RequestAuthorizationContext> queryAccess(AttendanceQueryService service) {
+        var policy = new PermissionAuthorizationManager(Permission.VIEW_ATTENDANCE);
+        return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
+    }
+
     @Bean SessionService sessionService(ObjectProvider<StaffRepository> staff, Clock clock) {
         return new SessionService(staff.getIfAvailable(), clock);
     }
@@ -112,7 +157,7 @@ public class SecurityConfig {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @Bean SecurityFilterChain staffSecurity(HttpSecurity http, StaffAuthenticationProvider provider,
             SessionService sessions, HttpSessionSecurityContextRepository contexts,
-            HttpSessionCsrfTokenRepository csrfTokens, StaffManagementService management) {
+            HttpSessionCsrfTokenRepository csrfTokens, StaffManagementService management, UserService users, ScheduleService schedules, AttendanceService attendance, AttendanceQueryService query) {
         http.authenticationProvider(provider)
                 .securityContext(config -> config.securityContextRepository(contexts).requireExplicitSave(true))
                 .csrf(config -> config.csrfTokenRepository(csrfTokens))
@@ -147,6 +192,20 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/admin/staff/deactivate").access(staffManagementAccess(management, Permission.DEACTIVATE_STAFF))
                         .requestMatchers(HttpMethod.POST, "/admin/staff/reactivate").access(staffManagementAccess(management, Permission.REACTIVATE_STAFF))
                         .requestMatchers(HttpMethod.POST, "/admin/staff/reset-password").access(staffManagementAccess(management, Permission.RESET_STAFF_PASSWORD))
+                        .requestMatchers(HttpMethod.GET, "/users", "/users/new", "/users/{id:[0-9]+}", "/users/{id:[0-9]+}/edit").access(userManagementAccess(users))
+                        .requestMatchers(HttpMethod.POST, "/users", "/users/{id:[0-9]+}").access(userManagementAccess(users))
+                        .requestMatchers(HttpMethod.GET, "/schedules", "/schedules/daily").access(scheduleManagementAccess(schedules))
+                        .requestMatchers(HttpMethod.POST, "/schedules", "/schedules/{id:[0-9]+}", "/schedules/daily", "/schedules/daily/{id:[0-9]+}").access(scheduleManagementAccess(schedules))
+                        .requestMatchers(HttpMethod.GET, "/dashboard", "/dashboard/data", "/attendance", "/attendance/data", "/js/attendance-polling.js").access(queryAccess(query))
+                        .requestMatchers(HttpMethod.GET, "/attendance/{id:[0-9]+}").access(attendanceAccess(attendance, Permission.VIEW_ATTENDANCE))
+                        .requestMatchers(HttpMethod.GET, "/attendance/new").access(attendanceAccess(attendance, Permission.REGISTER_ATTENDANCE))
+                        .requestMatchers(HttpMethod.GET, "/attendance/{id:[0-9]+}/edit").access(attendanceAccess(attendance, Permission.EDIT_ATTENDANCE))
+                        .requestMatchers(HttpMethod.GET, "/attendance/{id:[0-9]+}/history").access(attendanceAccess(attendance, Permission.VIEW_ATTENDANCE_HISTORY))
+                        .requestMatchers(HttpMethod.GET, "/attendance/deleted").access(attendanceAccess(attendance, Permission.RESTORE_ATTENDANCE))
+                        .requestMatchers(HttpMethod.POST, "/attendance").access(attendanceAccess(attendance, Permission.REGISTER_ATTENDANCE))
+                        .requestMatchers(HttpMethod.POST, "/attendance/{id:[0-9]+}").access(attendanceAccess(attendance, Permission.EDIT_ATTENDANCE))
+                        .requestMatchers(HttpMethod.POST, "/attendance/{id:[0-9]+}/delete").access(attendanceAccess(attendance, Permission.DELETE_ATTENDANCE))
+                        .requestMatchers(HttpMethod.POST, "/attendance/{id:[0-9]+}/restore").access(attendanceAccess(attendance, Permission.RESTORE_ATTENDANCE))
                         .anyRequest().denyAll());
         return http.build();
     }

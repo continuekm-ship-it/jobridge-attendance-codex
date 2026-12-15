@@ -33,6 +33,13 @@ public final class FoundationMigrationTool {
 
     // This switch gates the fixed test entry. Operator approval is still required at runtime.
     private static final boolean C05_ENTRY_VERIFIED = true;
+    // Fixed refusal. A separately approved operator artifact may change this source only after GATE-03.
+    private static final boolean CD_IT_ENTRY_VERIFIED = false;
+    private static final String[] CD_IT_ARGS = {"--c05-cd-it", "--target=cd_it", "--environment=home"};
+    private static final String CD_IT_T06 = "APPROVE HOME CD_IT T06 EMPTY EXCLUSIVE PRESERVED";
+    private static final String CD_IT_T07 = "APPROVE HOME CD_IT T07";
+    private static final String CD_IT_VERSION = "10.11.20-MariaDB";
+    private static final String CD_IT_DATADIR = "C:\\dev\\codex\\mariadb-isolated\\data\\";
     private static final class EntryRejected extends IllegalStateException {
         private EntryRejected(String code) {
             super(code, null);
@@ -80,15 +87,21 @@ public final class FoundationMigrationTool {
             "NO_AUTO_CREATE_USER", "NO_ENGINE_SUBSTITUTION", "NO_ZERO_DATE", "NO_ZERO_IN_DATE");
 
     public static void main(String[] args) {
-        entryEnvironment(args);
+        boolean cdIt = Arrays.equals(args, CD_IT_ARGS);
+        if (cdIt) {
+            if (!CD_IT_ENTRY_VERIFIED) throw MigrationSafetyValidator.rejected("CD_IT_ENTRY_VERIFICATION_PENDING");
+        } else entryEnvironment(args);
         if (!C05_ENTRY_VERIFIED) throw MigrationSafetyValidator.rejected("C05_ENTRY_VERIFICATION_PENDING");
         Console console = System.console();
         Terminal terminal = console == null ? null : new Terminal() {
             @Override public boolean isTerminal() { return console.isTerminal(); }
             @Override public String line(String prompt) { return console.readLine("%s", prompt); }
-            @Override public char[] password() { return console.readPassword("%s", "Test migrator password: "); }
+            @Override public char[] password() { return console.readPassword("%s", cdIt ? "CD_IT migrator password: " : "Test migrator password: "); }
         };
-        EntryResult result = runEntry(args, terminal, FoundationMigrationTool::prepareEntry);
+        EntryResult result = cdIt
+                ? runCdItEntry(args, terminal, () -> prepareEntry(Target.CD_IT),
+                        (expectation, password, preparation, io) -> runC05(expectation, password, preparation, io, Target.CD_IT))
+                : runEntry(args, terminal, FoundationMigrationTool::prepareEntry);
         if (Arrays.equals(args, SCHOOL_RESUME_ARGS)) {
             console.printf("C05 EXISTING T06 VERIFIED, existingApplied=5, migrationsExecuted=%d%n", result.firstApplied);
         } else {
@@ -187,15 +200,50 @@ public final class FoundationMigrationTool {
         }
     }
 
-    private static EntryPreparation prepareEntry() {
+    // An injected operation is for DB-independent tests; the actual operation is private and main remains closed.
+    static EntryResult runCdItEntry(String[] args, Terminal terminal, Supplier<EntryPreparation> prepare,
+            EntryOperation operation) {
+        if (!Arrays.equals(args, CD_IT_ARGS)) throw MigrationSafetyValidator.rejected("MIGRATION_NOT_APPROVED");
+        try {
+            if (terminal == null || !terminal.isTerminal()) throw new EntryRejected("C05_CONSOLE_REQUIRED");
+            String version = terminal.line("Administrator-verified HOME CD_IT full MariaDB version: ");
+            String directory = terminal.line("Administrator-verified HOME CD_IT datadir: ");
+            if (!CD_IT_VERSION.equals(version) || !CD_IT_DATADIR.equals(directory)) {
+                throw new EntryRejected("CD_IT_SERVER_EXPECTATION");
+            }
+            if (!CD_IT_T06.equals(terminal.line("Confirm approved HOME/CD_IT, dedicated migrator, empty exclusive schema and preservation. Enter " + CD_IT_T06 + ": "))) {
+                throw new EntryRejected("C05_T06_NOT_APPROVED");
+            }
+            EntryPreparation prepared = prepare.get();
+            if (prepared == null) throw new EntryRejected("C05_ENTRY_PREPARATION");
+            char[] password = terminal.password();
+            if (password == null) throw new EntryRejected("C05_CREDENTIAL_REQUIRED");
+            try {
+                if (password.length == 0 || java.nio.CharBuffer.wrap(password).chars().allMatch(Character::isWhitespace)) {
+                    throw new EntryRejected("C05_CREDENTIAL_REQUIRED");
+                }
+                return operation.run(new ServerExpectation(version, directory), password, prepared, terminal);
+            } finally { Arrays.fill(password, '\0'); }
+        } catch (EntryRejected | C05MigrationVerification.Rejected | DatabaseConnectionFactory.C05SourceFailure failure) {
+            boolean shutdownFailed = Arrays.stream(failure.getSuppressed()).anyMatch(item ->
+                    item instanceof DatabaseConnectionFactory.C05SourceFailure sourceFailure && sourceFailure.shutdownFailed());
+            throw new IllegalStateException(failure.getMessage() + (shutdownFailed ? " C05_SOURCE_SHUTDOWN" : ""), null);
+        } catch (RuntimeException failure) {
+            throw MigrationSafetyValidator.rejected("C05_ENTRY_STOPPED");
+        }
+    }
+
+    private static EntryPreparation prepareEntry() { return prepareEntry(Target.TEST); }
+
+    private static EntryPreparation prepareEntry(Target target) {
         if (System.getProperty("hikaricp.configurationFile") != null) {
             throw new EntryRejected("C05_FORBIDDEN_SETTING");
         }
         requireSafeDriverLogging(System::getProperty, LoggerFactory::getILoggerFactory);
         var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
-        var verification = C05MigrationVerification.load(resources);
+        var verification = C05MigrationVerification.load(resources, target);
         try {
-            Driver driver = DriverManager.getDriver(Target.TEST.url());
+            Driver driver = DriverManager.getDriver(target.url());
             if (!"org.mariadb.jdbc.Driver".equals(driver.getClass().getName())) {
                 throw new EntryRejected("C05_DRIVER");
             }
@@ -239,20 +287,30 @@ public final class FoundationMigrationTool {
 
     private static EntryResult runC05(ServerExpectation expectation, char[] password, EntryPreparation preparation,
             Terminal terminal) {
+        return runC05(expectation, password, preparation, terminal, Target.TEST);
+    }
+
+    private static EntryResult runC05(ServerExpectation expectation, char[] password, EntryPreparation preparation,
+            Terminal terminal, Target target) {
+        boolean cdIt = target == Target.CD_IT;
+        if (cdIt && (expectation.environment() != DatabaseEnvironment.HOME || expectation.resume()
+                || !CD_IT_VERSION.equals(expectation.version()) || !CD_IT_DATADIR.equals(expectation.dataDirectory()))) {
+            throw new EntryRejected("CD_IT_SERVER_EXPECTATION");
+        }
         if (expectation.resume() && !expectation.environment().matchesSchoolServer(expectation.version(),
                 expectation.dataDirectory())) throw new EntryRejected("C05_RESUME_SERVER_EXPECTATION");
         // The existing JDBC API consumes a String. Clearing the input array cannot erase that String.
-        var input = new MigrationInput(Target.TEST.user, new String(password), C05_ACCOUNT, expectation.version,
+        var input = new MigrationInput(target.user, new String(password), cdIt ? target.user + "@localhost" : C05_ACCOUNT, expectation.version,
                 expectation.dataDirectory, C05_SQL_MODES, preparation.driver);
         Arrays.fill(password, '\0');
         var environment = expectation.environment();
-        MigrationSafetyValidator.checkInput(Target.TEST, environment.url("test"), input.username, input.password, environment);
-        var request = new ConnectionRequest("test", Target.TEST.schema, input, environment);
+        MigrationSafetyValidator.checkInput(target, cdIt ? target.url() : environment.url("test"), input.username, input.password, environment);
+        var request = new ConnectionRequest(cdIt ? "cd_it" : "test", target.schema, input, environment);
         EntryResult[] result = new EntryResult[1];
         Consumer<DataSource> operation = source -> {
             try {
                 var flyway = atStage(Stage.C05_FLYWAY_SETUP, source,
-                        () -> createFlyway(Target.TEST, source, preparation.resources, true));
+                        () -> createFlyway(target, source, preparation.resources, true));
                 var verification = preparation.verification;
                 class FlywayBackend implements C05MigrationVerification.Backend {
                     private boolean t07;
@@ -304,7 +362,7 @@ public final class FoundationMigrationTool {
                 var backend = new FlywayBackend();
                 var run = verification.new Run(backend);
                 int first = expectation.resume() ? run.resumeExisting(true) : run.t06();
-                String t07Confirmation = environment == DatabaseEnvironment.SCHOOL ? SCHOOL_T07 : T07_CONFIRMATION;
+                String t07Confirmation = cdIt ? CD_IT_T07 : environment == DatabaseEnvironment.SCHOOL ? SCHOOL_T07 : T07_CONFIRMATION;
                 String approval = atStage(Stage.C05_T07_APPROVAL, source, () -> {
                     DatabaseConnectionFactory.requireC05MigrationHealthy(source);
                     return terminal.line("T06 checks passed. Enter " + t07Confirmation
@@ -369,6 +427,7 @@ public final class FoundationMigrationTool {
             Supplier<VerifiedMigrationResourceProvider> inventory, MigrationOperation backend) {
         var operation = MigrationSafetyValidator.mode(mode);
         var destination = MigrationSafetyValidator.target(target);
+        if (destination == Target.CD_IT) throw MigrationSafetyValidator.rejected("MIGRATION_TARGET_NOT_APPROVED");
         if (input == null || inventory == null || backend == null) {
             throw MigrationSafetyValidator.rejected("MIGRATION_CONFIGURATION_INVALID");
         }

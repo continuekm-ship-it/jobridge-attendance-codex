@@ -16,6 +16,32 @@ import jp.jobridge.attendance.config.DatabaseConnectionValidator.Reason;
 import jp.jobridge.attendance.config.DatabaseConnectionValidator.Rejected;
 
 class DatabaseConnectionValidatorTests {
+    @org.junit.jupiter.api.Test
+    void cdItUsesOnlyTheFixedUrlAndRoleAndIsRejectedByGenericConnectionValidation() {
+        String url = "jdbc:mariadb://127.0.0.1:3307/jobridge_attendance_cd_it";
+        String app = "jobridge_cd_it_app";
+        String verify = "jobridge_cd_it_verify";
+        DatabaseConnectionValidator.validateCdConnection(url, app, "fixture", false);
+        DatabaseConnectionValidator.validateCdConnection(url, verify, "fixture", true);
+        for (String user : java.util.List.of("root", "jobridge_test_app", "jobridge_dev_app", "jobridge_cd_it_migrator", verify)) {
+            org.junit.jupiter.api.Assertions.assertThrows(DatabaseConnectionValidator.Rejected.class,
+                    () -> DatabaseConnectionValidator.validateCdConnection(url, user, "fixture", false));
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(DatabaseConnectionValidator.Rejected.class,
+                () -> DatabaseConnectionValidator.validateCdConnection(url, app, "fixture", true));
+        for (String candidate : java.util.List.of(url + "?allowMultiQueries=true", url.replace(":3307", ":3306"),
+                url.replace("127.0.0.1", "localhost"), url.replace("cd_it", "dev"), url.replace("cd_it", "test"))) {
+            org.junit.jupiter.api.Assertions.assertThrows(DatabaseConnectionValidator.Rejected.class,
+                    () -> DatabaseConnectionValidator.validateCdConnection(candidate, app, "fixture", false));
+        }
+        var allowed = new DatabaseConnectionValidator.AllowedConnection(url, app, "jobridge_cd_it_migrator");
+        org.junit.jupiter.api.Assertions.assertThrows(DatabaseConnectionValidator.Rejected.class,
+                () -> DatabaseConnectionValidator.validateConnection(allowed, url, app, "fixture"));
+        String existingUrl = url.replace("cd_it", "test");
+        var reservedActor = new DatabaseConnectionValidator.AllowedConnection(existingUrl, app, "jobridge_test_migrator");
+        org.junit.jupiter.api.Assertions.assertThrows(DatabaseConnectionValidator.Rejected.class,
+                () -> DatabaseConnectionValidator.validateConnection(reservedActor, existingUrl, app, "fixture"));
+    }
     private static final String URL = "jdbc:mariadb://127.0.0.1:3307/fake_db";
     private static final String USER = "fake_app";
     private static final String PASSWORD = " fake-password ";

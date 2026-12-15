@@ -39,6 +39,17 @@ class MigrationSafetyValidatorTests {
             assertDoesNotThrow(() -> MigrationSafetyValidator.checkInput(target, target.url(), target.user, "fake-secret"));
         }
     }
+    @Test void cdItIsHomeOnlyAndBoundToTheDedicatedMigrator() {
+        var target = MigrationSafetyValidator.target("cd_it");
+        assertEquals("jdbc:mariadb://127.0.0.1:3307/jobridge_attendance_cd_it", target.url());
+        assertDoesNotThrow(() -> MigrationSafetyValidator.checkInput(target, target.url(), target.user,
+                "fixture-only", jp.jobridge.attendance.config.DatabaseEnvironment.HOME));
+        assertThrows(IllegalStateException.class, () -> MigrationSafetyValidator.checkInput(target,
+                jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL.url("test"), target.user,
+                "fixture-only", jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL));
+        assertThrows(IllegalStateException.class, () -> MigrationSafetyValidator.checkInput(target,
+                target.url(), "root", "fixture-only"));
+    }
     @ParameterizedTest @ValueSource(strings={"prod","default","unit","DEV","dev,test","test ",""})
     void rejectsOtherTargets(String target) {
         assertThrows(IllegalStateException.class, () -> MigrationSafetyValidator.target(target));
