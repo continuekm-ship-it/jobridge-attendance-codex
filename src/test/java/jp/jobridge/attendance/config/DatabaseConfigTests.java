@@ -11,6 +11,9 @@ import java.util.stream.Stream;
 import javax.sql.DataSource;
 
 import com.zaxxer.hikari.HikariDataSource;
+import jp.jobridge.attendance.repository.AuthenticationStateRepository;
+import jp.jobridge.attendance.repository.StaffManagementRepository;
+import jp.jobridge.attendance.repository.StaffRepository;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +30,8 @@ import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import jp.jobridge.attendance.JobridgeAttendanceApplication;
 import jp.jobridge.attendance.config.DatabaseConnectionValidator.Reason;
@@ -40,12 +45,13 @@ public class DatabaseConfigTests {
         try (var context = application().run("--spring.profiles.active=unit")) {
             assertEquals(List.of("unit"), List.of(context.getEnvironment().getActiveProfiles()));
             assertDatabaseInfrastructureAbsent(context);
+            assertBusinessWiringAbsent(context);
         }
     }
 
     public static void assertDatabaseInfrastructureAbsent(ConfigurableApplicationContext context) {
         for (Class<?> type : List.of(DataSource.class, HikariDataSource.class, Flyway.class,
-                DataSourceScriptDatabaseInitializer.class)) {
+                DataSourceScriptDatabaseInitializer.class, JdbcTemplate.class, PlatformTransactionManager.class)) {
             assertEquals(0, context.getBeanNamesForType(type, true, false).length, type.getName());
         }
         var exclusions = ConditionEvaluationReport.get(context.getBeanFactory()).getExclusions();
@@ -58,6 +64,13 @@ public class DatabaseConfigTests {
                 "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration")));
         assertEquals("false", context.getEnvironment().getProperty("spring.flyway.enabled"));
         assertEquals("never", context.getEnvironment().getProperty("spring.sql.init.mode"));
+    }
+
+    private static void assertBusinessWiringAbsent(ConfigurableApplicationContext context) {
+        for (Class<?> type : List.of(Imp02CdSpringConfiguration.class, DatabaseConnectionFactory.Imp02CdBusiness.class,
+                StaffRepository.class, AuthenticationStateRepository.class, StaffManagementRepository.class)) {
+            assertEquals(0, context.getBeanNamesForType(type, true, false).length, type.getName());
+        }
     }
 
     @ParameterizedTest
@@ -205,6 +218,7 @@ public class DatabaseConfigTests {
         try (var context = isolatedApplication(noOverrides).run()) {
             assertEquals(0, context.getEnvironment().getActiveProfiles().length);
             assertDatabaseInfrastructureAbsent(context);
+            assertBusinessWiringAbsent(context);
         }
     }
 

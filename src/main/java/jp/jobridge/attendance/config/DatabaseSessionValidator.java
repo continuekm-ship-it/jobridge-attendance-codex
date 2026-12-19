@@ -171,9 +171,11 @@ final class DatabaseSessionValidator {
         if ("jobridge_cd_it_migrator@localhost".equals(expected.account())) {
             require(expected.equals(cdItMigrationExpected()), Reason.INVALID_EXPECTATION);
         }
+        // The school server hosts either the approved test schema (test accounts) or, since QR-IMPL27, the dedicated local-integration schema with its one application account.
         require(!school || (expected.environment().matchesSchoolServer(expected.version(), expected.dataDirectory())
-                && "jobridge_attendance_test".equals(expected.schema())
-                && Set.of("jobridge_test_app@localhost", "jobridge_test_migrator@localhost").contains(expected.account())),
+                && (("jobridge_attendance_test".equals(expected.schema())
+                        && Set.of("jobridge_test_app@localhost", "jobridge_test_migrator@localhost").contains(expected.account()))
+                    || (LocalIntegrationTarget.SCHEMA.equals(expected.schema()) && (LocalIntegrationTarget.APP + "@localhost").equals(expected.account())))),
                 Reason.INVALID_EXPECTATION);
         C05Jdbc jdbc = C05Jdbc.IS_CLOSED;
         try {

@@ -8,18 +8,19 @@
     "definitions": "DDL制約・索引!A5:D130",
     "migrations": "DDLハッシュ!A5:E9",
     "tests": "IMP01試験!A10:F11",
-    "decisions": "承認詳細・実装!A22:E23"
+    "decisions": "承認詳細・実装!A22:E23",
+    "note": "QR-IMPL07 candidate: V006 rows appended from the reviewed candidate; the Excel spec 08 (physical DDL 144 columns) must be updated with approval A before this is adopted"
   },
   "counts": {
-    "business_tables": 14,
-    "physical_columns": 136,
+    "business_tables": 15,
+    "physical_columns": 144,
     "generated_columns": 2,
-    "definitions": 126,
-    "PK": 14,
-    "CHECK": 55,
+    "definitions": 136,
+    "PK": 15,
+    "CHECK": 63,
     "INDEX": 26,
     "UNIQUE": 7,
-    "FK": 24
+    "FK": 25
   },
   "migrations": [
     {
@@ -56,6 +57,13 @@
       "tables": 3,
       "columns": 27,
       "sha256": "89DE2FB093180282371CAC91C14ED68BC5D799150D447F0AC977439E92D3DC6B"
+    },
+    {
+      "source_row": 10,
+      "file": "V006__create_qr_terminal_guard.sql",
+      "tables": 1,
+      "columns": 8,
+      "sha256": "255B25D117202B7F6F4A7E6325778259B7C400BB996C957DE240779E2AA4395A"
     }
   ],
   "tables": [
@@ -128,6 +136,11 @@
       "table": "backup_history",
       "migration": "V005__create_operation_tables.sql",
       "columns": 11
+    },
+    {
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "columns": 8
     }
   ],
   "columns": [
@@ -1354,6 +1367,78 @@
       "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
       "kind": "論理列",
       "migration": "V005__create_operation_tables.sql"
+    },
+    {
+      "source_row": 141,
+      "table": "qr_terminal_guard",
+      "ordinal": 1,
+      "column": "terminal_id",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 142,
+      "table": "qr_terminal_guard",
+      "ordinal": 2,
+      "column": "guard_state",
+      "sql_declaration": "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 143,
+      "table": "qr_terminal_guard",
+      "ordinal": 3,
+      "column": "pending_request_hash",
+      "sql_declaration": "CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 144,
+      "table": "qr_terminal_guard",
+      "ordinal": 4,
+      "column": "pending_fingerprint",
+      "sql_declaration": "CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 145,
+      "table": "qr_terminal_guard",
+      "ordinal": 5,
+      "column": "pending_since_epoch_ms",
+      "sql_declaration": "BIGINT NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 146,
+      "table": "qr_terminal_guard",
+      "ordinal": 6,
+      "column": "stop_reason",
+      "sql_declaration": "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 147,
+      "table": "qr_terminal_guard",
+      "ordinal": 7,
+      "column": "updated_at_epoch_ms",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
+    },
+    {
+      "source_row": 148,
+      "table": "qr_terminal_guard",
+      "ordinal": 8,
+      "column": "version",
+      "sql_declaration": "BIGINT NOT NULL",
+      "kind": "論理列",
+      "migration": "V006__create_qr_terminal_guard.sql"
     }
   ],
   "definitions": [
@@ -2238,6 +2323,76 @@
       "migration": "V005__create_operation_tables.sql",
       "kind": "FK",
       "sql_definition": "CONSTRAINT `fk_backup_history_executed_by_staff_id` FOREIGN KEY (`executed_by_staff_id`) REFERENCES `staff` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
+    },
+    {
+      "source_row": 131,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "PK",
+      "sql_definition": "PRIMARY KEY (`terminal_id`)"
+    },
+    {
+      "source_row": 132,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_state` CHECK (guard_state IN ('READY', 'RESERVED', 'PROCESSING', 'RESULT_READY', 'BLOCKED'))"
+    },
+    {
+      "source_row": 133,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_reason` CHECK (stop_reason IS NULL OR stop_reason IN ('INITIAL', 'INCONSISTENT', 'UNCERTAIN', 'RECOVERY', 'ADMINISTRATOR'))"
+    },
+    {
+      "source_row": 134,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_hash` CHECK (pending_request_hash IS NULL OR pending_request_hash REGEXP '^[0-9a-f]{64}$')"
+    },
+    {
+      "source_row": 135,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_fingerprint` CHECK (pending_fingerprint IS NULL OR pending_fingerprint REGEXP '^[0-9a-f]{64}$')"
+    },
+    {
+      "source_row": 136,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_pending_all_or_none` CHECK ( (pending_request_hash IS NULL AND pending_fingerprint IS NULL AND pending_since_epoch_ms IS NULL) OR (pending_request_hash IS NOT NULL AND pending_fingerprint IS NOT NULL AND pending_since_epoch_ms IS NOT NULL AND pending_since_epoch_ms >= 0 AND pending_since_epoch_ms <= updated_at_epoch_ms))"
+    },
+    {
+      "source_row": 137,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_shape` CHECK ( (guard_state = 'READY' AND pending_request_hash IS NULL AND stop_reason IS NULL) OR (guard_state IN ('RESERVED', 'PROCESSING', 'RESULT_READY') AND pending_request_hash IS NOT NULL AND stop_reason IS NULL) OR (guard_state = 'BLOCKED' AND stop_reason IS NOT NULL))"
+    },
+    {
+      "source_row": 138,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_times` CHECK (updated_at_epoch_ms >= 0)"
+    },
+    {
+      "source_row": 139,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "CHECK",
+      "sql_definition": "CONSTRAINT `chk_qr_terminal_guard_version` CHECK (version >= 1)"
+    },
+    {
+      "source_row": 140,
+      "table": "qr_terminal_guard",
+      "migration": "V006__create_qr_terminal_guard.sql",
+      "kind": "FK",
+      "sql_definition": "CONSTRAINT `fk_qr_terminal_guard_terminal_id` FOREIGN KEY (`terminal_id`) REFERENCES `terminals` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT"
     }
   ],
   "tests": [

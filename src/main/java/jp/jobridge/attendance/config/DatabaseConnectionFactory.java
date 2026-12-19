@@ -78,6 +78,19 @@ public final class DatabaseConnectionFactory {
     }
 
     // No production entry point supplies a Driver or environment expectations.
+    /** QR-IMPL21: pool of the separately approved local-integration entry only. Fixed URL / account / expectation; the approved operations are the union catalog.
+     * Nothing in the normal application path calls this; the default {@link ApprovedJdbcOperations#APPLICATION} catalog stays empty. */
+    static ValidatingDataSource prepareLocalIntegrationPool(String password, Driver driver) {
+        return prepareLocalIntegrationPool(password, driver, LocalIntegrationTarget.HOME_PROFILE);
+    }
+
+    static ValidatingDataSource prepareLocalIntegrationPool(String password, Driver driver, LocalIntegrationTarget.Profile profile) {
+        LocalIntegrationTarget.validate(password);
+        if (driver == null || profile == null) throw new DatabaseSessionValidator.Rejected(DatabaseSessionValidator.Reason.INVALID_EXPECTATION);
+        return assemblePool(profile.url(), LocalIntegrationTarget.APP, password, LocalIntegrationTarget.expected(profile), driver,
+                new ValidatingDataSource.Stop(), false, true, LocalIntegrationCatalog.catalog());
+    }
+
     static ValidatingDataSource preparePool(String profile, String username, String password,
             DatabaseSessionValidator.Expected expected, Driver driver) {
         return preparePool(profile, username, password, expected, driver, false);
@@ -195,6 +208,12 @@ public final class DatabaseConnectionFactory {
         StaffRepository staff() { return repository; }
         AuthenticationStateRepository authentication() { return repository; }
         StaffManagementRepository management() { return repository; }
+
+        StaffJdbcRepository checkedRepository() throws SQLException {
+            checkConnection();
+            requireHealthy();
+            return repository;
+        }
 
         void checkConnection() throws SQLException {
             try (var loan = source.getConnection()) {

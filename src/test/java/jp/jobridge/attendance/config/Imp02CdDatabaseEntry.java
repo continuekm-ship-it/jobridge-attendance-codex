@@ -5,6 +5,7 @@ import java.sql.Driver;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Arrays;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import jp.jobridge.attendance.config.DatabaseConnectionFactory.Imp02CdBootstrapResult;
 import jp.jobridge.attendance.config.DatabaseConnectionFactory.Imp02CdCleanupFailure;
@@ -30,14 +31,33 @@ public final class Imp02CdDatabaseEntry {
 
     interface HostTerminal extends C06DatabaseEntry.Terminal { char[] verifyPassword(); }
 
+    @FunctionalInterface
+    interface BusinessCases {
+        void execute(Driver driver, String password, Imp02CdDatabaseVerification verifier, String runId,
+                Consumer<String> evidence) throws Exception;
+    }
+
     // This source-level gate has no command-line, property, environment, or approval-phrase override.
     private static boolean hostExecutionApproved() { return false; }
 
     static Result run(String[] args, HostTerminal terminal, Supplier<Driver> driver,
-            java.util.function.Consumer<String> evidence) {
+            Consumer<String> evidence) {
         boolean business = Arrays.equals(BUSINESS, args);
         if (!business && !Arrays.equals(ARGUMENTS, args)) return Result.ARGUMENTS;
         if (!hostExecutionApproved()) return Result.GATE_CLOSED;
+        return business ? runBusiness(args, terminal, driver, evidence, Imp02CdDatabaseCases::execute)
+                : runHost(terminal, driver, evidence, null);
+    }
+
+    // DB-independent tests supply a fake JDBC driver and the business case boundary.
+    static Result runBusiness(String[] args, HostTerminal terminal, Supplier<Driver> driver,
+            Consumer<String> evidence, BusinessCases cases) {
+        if (!Arrays.equals(BUSINESS, args)) return Result.ARGUMENTS;
+        return runHost(terminal, driver, evidence, java.util.Objects.requireNonNull(cases));
+    }
+
+    private static Result runHost(HostTerminal terminal, Supplier<Driver> driver, Consumer<String> evidence,
+            BusinessCases cases) {
         if (terminal == null) return Result.CONSOLE_REQUIRED;
         char[] writer = null;
         char[] reader = null;
@@ -51,8 +71,8 @@ public final class Imp02CdDatabaseEntry {
                     || !expected.account().equals(terminal.line("Verified app principal: "))
                     || !DatabaseSessionValidator.cdExpected(true).account().equals(terminal.line("Verified verify principal: ")))
                 return Result.TARGET;
-            String approval = business ? BUSINESS_APPROVAL : APPROVAL;
-            if (business && !HOST_PROOF.equals(terminal.line("Host preflight: " + HOST_PROOF + ": ")))
+            String approval = cases == null ? APPROVAL : BUSINESS_APPROVAL;
+            if (cases != null && !HOST_PROOF.equals(terminal.line("Host preflight: " + HOST_PROOF + ": ")))
                 return Result.APPROVAL_REQUIRED;
             if (!approval.equals(terminal.line("Enter " + approval + ": "))) return Result.APPROVAL_REQUIRED;
             writer = terminal.password();
@@ -67,7 +87,7 @@ public final class Imp02CdDatabaseEntry {
                     app.checkConnection();
                 }
                 evidence.accept("RUN_ID=" + runId + " PHASE=CONNECTION PASS");
-                if (business) Imp02CdDatabaseCases.execute(connector, new String(writer), verifier, runId, evidence);
+                if (cases != null) cases.execute(connector, new String(writer), verifier, runId, evidence);
             }
             evidence.accept("RUN_ID=" + runId + " PHASE=RELEASE PASS");
             return Result.PASS;

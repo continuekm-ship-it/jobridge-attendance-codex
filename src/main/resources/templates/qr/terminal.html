@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>QR打刻 | JOBRIDGE</title>
+<meta name="csrf-header" th:content="${csrfHeader}"><meta name="csrf-token" th:content="${csrfToken}">
+<style>body{font-family:sans-serif;background:#f1f5f9;color:#182435;margin:0}main{max-width:42rem;margin:3rem auto;padding:2rem;background:white;text-align:center;border:1px solid #cad5e0;border-radius:12px}h1{font-size:2rem}h2{font-size:1.7rem}.notice{background:#edf2f7;padding:1rem}.result{font-size:1.4rem}input{padding:1rem;width:100%;box-sizing:border-box;font-size:1.2rem}</style></head>
+<body><main><header><p>JOBRIDGE 勤怠管理システム</p><h1>QR打刻</h1></header>
+<section th:if="${!enrolled}"><h2>端末の設定</h2><p class="notice">職員が端末IDと端末トークンを入力します。</p>
+<form method="post" action="/punch/enroll" autocomplete="off">
+<input type="hidden" th:if="${csrfToken != null}" th:name="'_csrf'" th:value="${csrfToken}">
+<p><input name="terminalId" inputmode="numeric" placeholder="端末ID" required></p>
+<p><input name="token" type="password" placeholder="端末トークン" required autocomplete="off"></p>
+<p><button type="submit">設定</button></p></form></section>
+<section th:if="${enrolled}" aria-live="polite"><h2 id="heading">QRをかざしてください</h2>
+<p class="result" id="name"></p><p class="result" id="time"></p><p class="notice" id="message">読み取り待機中</p>
+<input id="qr" autocomplete="off" autofocus aria-label="QR読み取り" placeholder="QR読み取り"></section>
+<script th:if="${enrolled}" src="/punch/qr-punch.js"></script></main></body></html>

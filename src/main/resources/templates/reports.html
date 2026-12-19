@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title th:text="${individual ? '個人別集計' : '月次・期間集計'}">集計</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:1200px;margin:1.5rem auto;padding:0 1rem;color:#17232d}
+nav,form,section{margin:1rem 0}label{display:inline-block;margin:.4rem .8rem .4rem 0}
+input,button{font:inherit;padding:.35rem}fieldset{border:1px solid #b8c4ce;padding:.5rem 1rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #b8c4ce;padding:.5rem;text-align:left;vertical-align:top}
+th{background:#edf2f6}tfoot th,tfoot td{background:#edf2f6;font-weight:bold}a{color:#124a83}
+.scroll{overflow-x:auto}.numbers th,.numbers td{white-space:nowrap}.warn{padding:.6rem;border-left:4px solid #9a6400;background:#fff8e5}
+[hidden]{display:none!important}:focus-visible{outline:3px solid #124a83;outline-offset:2px}
+</style>
+<script defer th:src="@{/js/attendance-polling.js}"></script>
+</head>
+<body>
+<h1 th:text="${individual ? '個人別日別集計' : '月次・期間集計'}">集計</h1>
+<section th:if="${errorCode != null}" role="alert">情報取得失敗：<span th:text="${errorCode}"></span>
+<p><a th:href="@{/reports/monthly}">月次集計へ</a>　<a th:href="@{/dashboard}">ダッシュボード</a>　<a th:href="@{/login}">ログイン</a></p></section>
+<section th:if="${data != null}" id="poll-root" th:attr="data-kind='report',data-date=${data.referenceDate()},data-enabled=false,data-session=@{/session/status},data-login=@{/login}">
+<div id="private-content">
+<nav><a th:href="@{/dashboard}">ダッシュボード</a>　<a th:href="@{/attendance}">勤怠一覧</a>　<a th:href="@{/reports/monthly(startDate=${data.from()},endDate=${data.to()})}">施設全体の集計</a></nav>
+<form id="logout-form" method="post" th:action="@{/logout}"><button type="submit">ログアウト</button></form>
+<form method="get" th:action="${individual} ? @{/reports/daily} : @{/reports/monthly}">
+<fieldset><legend>月を指定</legend>
+<input th:if="${individual}" type="hidden" name="userId" th:value="${data.userId()}">
+<label>対象月 <input type="month" name="month" th:value="${data.month()}" required></label>
+<button type="submit">集計</button></fieldset></form>
+<form id="search-form" method="get" th:action="${individual} ? @{/reports/daily} : @{/reports/monthly}">
+<fieldset><legend>期間を指定（最大366日）</legend>
+<input th:if="${individual}" type="hidden" name="userId" th:value="${data.userId()}">
+<label>開始日 <input type="date" name="startDate" th:value="${data.from()}" required></label>
+<label>終了日 <input type="date" name="endDate" th:value="${data.to()}" required></label>
+<button type="submit">集計</button></fieldset></form>
+<form th:unless="${individual}" method="get" th:action="@{/reports/daily}">
+<label>利用者ID <input name="userId" inputmode="numeric" pattern="[0-9]{1,19}" required></label>
+<input type="hidden" name="startDate" th:value="${data.from()}"><input type="hidden" name="endDate" th:value="${data.to()}">
+<button type="submit">個人別集計</button></form>
+<p id="poll-message" role="status" aria-live="polite"></p>
+<p id="session-warning" class="warn" role="status" th:hidden="${!warning}">無操作9分以上です。継続するには明示的に操作してください。</p>
+<h2 th:if="${individual}"><span th:text="${data.userName()}"></span>（ID <span th:text="${data.userId()}"></span>）</h2>
+<p>対象期間：<span th:text="${data.from()}"></span> ～ <span th:text="${data.to()}"></span> ／ 基準日：<span th:text="${data.referenceDate()}"></span></p>
+<p>取得日時（JST）：<time id="as-of" th:text="${data.asOf()}"></time>　集計内容は再検索時に更新します。</p>
+<section th:unless="${data.dayCounts().isEmpty()}"><h2>当日・指定日人数</h2><table><thead><tr><th th:each="c : ${data.dayCounts()}" th:text="${c.label()}"></th></tr></thead><tbody><tr><td th:each="c : ${data.dayCounts()}" th:text="${c.value()}"></td></tr></tbody></table></section>
+<h2 th:text="${individual ? '個人合計' : '利用者別・施設合計'}">期間集計</h2>
+<p th:if="${data.summaries().isEmpty()}">対象者・有効実績がありません。履歴確認は下欄を確認してください。</p>
+<div class="scroll"><table class="numbers"><thead><tr><th scope="col">利用者</th><th scope="col" th:each="h : ${data.headings()}" th:text="${h}"></th></tr></thead>
+<tbody th:unless="${individual}"><tr th:each="r : ${data.summaries()}"><th scope="row"><a th:href="@{/reports/daily(userId=${r.userId()},startDate=${data.from()},endDate=${data.to()})}" th:text="|${r.userName()}（ID ${r.userId()}）|"></a></th><td th:each="v : ${r.values()}" th:text="${v}"></td></tr></tbody>
+<tfoot><tr><th scope="row" th:text="${individual ? '個人合計' : '施設合計'}"></th><td th:each="v : ${data.totals()}" th:text="${v}"></td></tr></tfoot></table></div>
+<p>確定時間は元の秒数を合計した後に分未満を切り捨てます。記録なしを欠席とは扱いません。公的な出席認定ではありません。</p>
+<section th:if="${individual}"><h2>日別明細（全日付）</h2><div class="scroll"><table><thead><tr><th>日付</th><th>集計区分</th><th>勤怠状態</th><th>形態</th><th>予定</th><th>実績</th><th>遅刻</th><th>早退</th><th>利用時間</th><th>確認事項</th></tr></thead>
+<tbody><tr th:each="r : ${data.dailyRows()}"><td th:text="${r.date()}"></td><td th:text="${r.target()}"></td><td th:text="${r.state()}"></td><td th:text="${r.type()}"></td><td th:text="${r.plan()}"></td><td th:text="${r.actual()}"></td><td th:text="${r.late()}"></td><td th:text="${r.early()}"></td><td th:text="${r.usage()}"></td><td th:text="${r.review()}"></td></tr></tbody></table></div>
+<p>参考予定は保存済み実績とは異なり、保持された予定からの解決結果です。過去の予定を完全に復元するものではありません。</p></section>
+<details th:unless="${data.reviews().isEmpty()}"><summary>在籍履歴・実績の確認（<span th:text="${data.reviews().size()}"></span>件）</summary>
+<div class="scroll"><table><thead><tr><th>利用者ID</th><th>日付</th><th>確認事項</th></tr></thead><tbody>
+<tr th:each="r : ${data.reviews()}"><td><a th:href="@{/reports/daily(userId=${r.userId()},startDate=${data.from()},endDate=${data.to()})}" th:text="${r.userId()}"></a></td><td th:text="${r.date()}"></td><td th:text="${r.reason()}"></td></tr>
+</tbody></table></div></details>
+</div><p id="login-again" hidden><a th:href="@{/login}">ログインし直す</a></p><p id="outside-message" role="alert"></p>
+</section>
+</body></html>

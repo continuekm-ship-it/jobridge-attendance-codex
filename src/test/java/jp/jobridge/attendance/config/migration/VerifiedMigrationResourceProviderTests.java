@@ -23,7 +23,7 @@ class VerifiedMigrationResourceProviderTests {
     @Test
     void inventoriesTheApplicationArtifact() {
         var provider = VerifiedMigrationResourceProvider.fromApplicationArtifact();
-        assertEquals(5, provider.getResources("V", new String[]{".sql"}).size());
+        assertEquals(6, provider.getResources("V", new String[]{".sql"}).size());
     }
 
     @Test
@@ -35,7 +35,7 @@ class VerifiedMigrationResourceProviderTests {
         writeJar(duplicate, java.util.List.of(approved.getFirst()));
         try (var parent = new URLClassLoader(new URL[]{original.toUri().toURL()}, null);
                 var child = new URLClassLoader(new URL[]{duplicate.toUri().toURL()}, parent)) {
-            assertEquals(5, VerifiedMigrationResourceProvider.inspectClasspath(parent)
+            assertEquals(6, VerifiedMigrationResourceProvider.inspectClasspath(parent)
                     .getResources("V", new String[]{".sql"}).size());
             assertThrows(IllegalStateException.class,
                     () -> VerifiedMigrationResourceProvider.inspectClasspath(child));
@@ -73,7 +73,7 @@ class VerifiedMigrationResourceProviderTests {
         var expected = new String(first.bytes(), StandardCharsets.UTF_8);
         first.bytes()[0] ^= 1;
         candidates.clear();
-        assertEquals(5, provider.getResources("V", new String[]{".sql"}).size());
+        assertEquals(6, provider.getResources("V", new String[]{".sql"}).size());
         assertTrue(provider.getResources("before", new String[]{".sql"}).isEmpty());
         assertNull(provider.getResource("file:/tmp/" + first.filename()));
         var resource = provider.getResource("db/migration/" + first.filename());

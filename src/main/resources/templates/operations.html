@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>運用管理</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:1100px;margin:1.5rem auto;padding:0 1rem;color:#17232d}nav,form,section{margin:1rem 0}
+label{display:inline-block;margin:.4rem .8rem .4rem 0}input,select,button{font:inherit;padding:.4rem}table{border-collapse:collapse;width:100%;margin:1rem 0}
+td,th{border:1px solid #b8c4ce;text-align:left;padding:.5rem;vertical-align:top}th{background:#edf2f6}a{color:#124a83}
+.scroll{overflow-x:auto}.warn{background:#fff8e5;border-left:4px solid #9a6400;padding:.7rem}.panel{border:1px solid #b8c4ce;padding:1rem;border-radius:.35rem}
+[hidden]{display:none!important}:focus-visible{outline:3px solid #124a83;outline-offset:2px}
+</style>
+<script th:if="${dataReady}" defer th:src="@{/js/attendance-polling.js}"></script>
+</head><body>
+<h1 th:text="${page == 'settings' ? 'システム設定' : (page == 'logs' ? '操作・認証ログ' : 'バックアップ・運用管理')}">運用管理</h1>
+<section th:if="${errorCode != null}" role="alert" class="warn">
+<p>処理を完了できませんでした：<strong th:text="${errorCode}"></strong></p>
+<p th:if="${errorCode == 'UNKNOWN' or (writeAttempt == true and errorCode == 'DENIED')}">結果未確認です。照合が完了するまで同じ操作を再送しないでください。</p>
+<p th:if="${errorCode == 'CONFLICT'}">設定が変更されています。表示を確認し直してください。</p>
+<p th:if="${errorCode == 'UNAVAILABLE'}">接続または安全条件が未確認のため、利用できません。</p>
+<nav><a th:href="@{/dashboard}">ダッシュボード</a>　<a th:href="@{/login}">ログイン</a></nav>
+</section>
+<p th:if="${changeConfirmed}">設定変更の確定結果を取得しました。設定画面へ移動します。</p>
+<section th:if="${dataReady}" id="poll-root" th:attr="data-kind='operations',data-enabled=false,data-session=@{/session/status},data-login=@{/login}">
+<div id="private-content">
+<nav><a th:href="@{/dashboard}">ダッシュボード</a>　<a th:href="@{/backups}">バックアップ・運用</a>
+　<a th:if="${canAdmin}" th:href="@{/admin/settings}">設定</a>　<a th:if="${canAdmin}" th:href="@{/admin/logs}">操作ログ</a></nav>
+<form id="logout-form" method="post" th:action="@{/logout}"><button type="submit">ログアウト</button></form>
+<p id="poll-message" role="status" aria-live="polite"></p>
+<p id="session-warning" role="status" class="warn" th:hidden="${!warning}">無操作9分以上です。継続するには明示的に操作してください。</p>
+<section th:if="${page == 'settings'}">
+<h2>通知音</h2><p>現在：<strong th:text="${setting.soundEnabled() ? '有効' : '無効'}"></strong></p>
+<p th:unless="${setting.changeAvailable()}" class="warn">変更に必要な接続・安全条件が未確認のため変更不可。</p>
+<form th:if="${setting.changeAvailable()}" method="post" th:action="@{/admin/settings}" enctype="application/x-www-form-urlencoded">
+<input type="hidden" name="key" value="NOTIFICATION_SOUND"><input type="hidden" name="version" th:value="${setting.version()}">
+<label>設定 <select name="value"><option value="true" th:selected="${setting.soundEnabled()}">有効</option><option value="false" th:selected="${!setting.soundEnabled()}">無効</option></select></label>
+<button type="submit">設定を変更</button></form>
+<h2>固定安全ルール（変更不可）</h2>
+<table><tbody><tr><th>再打刻制限</th><td>60秒</td></tr><tr><th>結果表示</th><td>3秒</td></tr>
+<tr><th>セッション無操作失効</th><td><span th:text="${idleMinutes}"></span>分</td></tr>
+<tr><th>セッション絶対期限</th><td><span th:text="${absoluteHours}"></span>時間</td></tr>
+<tr><th>バックアップ最低保持</th><td><span th:text="${retentionDays}"></span>日（正常世代・留保条件を優先）</td></tr></tbody></table>
+</section>
+<section th:if="${page == 'logs'}">
+<h2>ログ検索</h2>
+<form id="search-form" method="get" th:action="@{/admin/logs}">
+<label>開始日 <input type="date" name="from" th:value="${audit.query().from()}" required></label>
+<label>終了日 <input type="date" name="through" th:value="${audit.query().through()}" required></label>
+<label>種別 <select name="kind"><option value="">すべて</option><option th:each="k : ${kinds}" th:value="${k.name()}" th:text="${k.name()}" th:selected="${audit.query().kind() == k}"></option></select></label>
+<label>結果 <select name="result"><option value="">すべて</option><option value="SUCCESS" th:selected="${audit.query().result() != null and audit.query().result().name() == 'SUCCESS'}">成功</option>
+<option value="FAILURE" th:selected="${audit.query().result() != null and audit.query().result().name() == 'FAILURE'}">失敗</option></select></label>
+<button type="submit">検索</button></form>
+<p th:if="${audit.more()}" class="warn">表示上限100件。期間や種別を絞り込んでください。</p>
+<p th:if="${audit.rows().isEmpty()}">該当する記録はありません。</p>
+<div class="scroll" th:unless="${audit.rows().isEmpty()}"><table><thead><tr><th>時刻（JST）</th><th>主体</th><th>種別</th><th>対象ID</th><th>結果</th></tr></thead>
+<tbody><tr th:each="row : ${audit.rows()}"><td th:text="${row.atJst()}"></td><td><span th:text="${row.actor().subject()}"></span> <span th:if="${row.actor().id() != null}" th:text="${row.actor().id()}"></span></td>
+<td th:text="${row.kind()}"></td><td th:text="${row.targetId() == null ? '—' : row.targetId()}"></td><td th:text="${row.result()}"></td></tr></tbody></table></div>
+<p>検索条件は日本時間。秘密情報・自由記述・接続元原文はこの画面に表示しません。</p>
+</section>
+<section th:if="${page == 'backups'}">
+<h2>運用状態</h2>
+<div class="panel"><p>外部安全状態：<strong th:text="${backup.stateVerified() ? '確認済み証跡あり' : '未確認'}"></strong></p>
+<p>通常運用条件判定：<strong th:text="${backup.normalCandidate() ? '候補条件成立（再開許可ではありません）' : '停止または未確認'}"></strong></p>
+<p>復元可能な最終取得基準時点（JST）：<strong th:text="${backup.recoveryPointJst()}"></strong></p>
+<p>現在の復元可能取得時点の経過（24時間目標候補）：<strong th:text="${backup.currentRecoveryAge()}"></strong></p>
+<p>復旧時間（4時間目標候補）：<strong th:text="${backup.rto()}"></strong></p></div>
+<p class="warn">実バックアップ実行は未接続です。手動要求、自動実行、復元、世代削除は開始できません。</p>
+<h2>バックアップ履歴</h2>
+<p th:if="${backup.more()}" class="warn">最新100件まで表示しています。全件表示ではありません。</p>
+<p th:if="${backup.rows().isEmpty()}">該当する記録はありません。</p>
+<div class="scroll" th:unless="${backup.rows().isEmpty()}"><table><thead><tr><th>ID</th><th>方法</th><th>担当ID</th><th>開始（JST）</th><th>終了（JST）</th><th>取得記録</th><th>保存検証</th><th>隔離復元検証</th></tr></thead>
+<tbody><tr th:each="row : ${backup.rows()}"><td th:text="${row.id()}"></td><td th:text="${row.mode()}"></td><td th:text="${row.staffId() == null ? '—' : row.staffId()}"></td>
+<td th:text="${row.startedJst()}"></td><td th:text="${row.finishedJst()}"></td><td th:text="${row.result()}"></td>
+<td th:text="${row.storageVerified() ? '確認済み' : '未確認'}"></td><td th:text="${row.restoreVerified() ? '確認済み' : '未確認'}"></td></tr></tbody></table></div>
+</section>
+</div><p id="login-again" hidden><a th:href="@{/login}">ログインし直す</a></p><p id="outside-message" role="alert"></p>
+</section></body></html>

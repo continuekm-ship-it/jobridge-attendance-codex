@@ -77,9 +77,9 @@ class FoundationMigrationToolTests {
                     assertEquals("10.11.20-MariaDB", expectation.version());
                     assertSame(password, supplied);
                     assertSame(driver, prepared.driver());
-                    return new FoundationMigrationTool.EntryResult(5, null);
+                    return new FoundationMigrationTool.EntryResult(6, null);
                 });
-        assertEquals(new FoundationMigrationTool.EntryResult(5, null), result);
+        assertEquals(new FoundationMigrationTool.EntryResult(6, null), result);
         assertArrayEquals(new char[password.length], password);
         verifyNoInteractions(driver);
     }
@@ -110,14 +110,14 @@ class FoundationMigrationToolTests {
                         throw new AssertionError(failure.getCause());
                     } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                 });
-        assertEquals(new FoundationMigrationTool.EntryResult(5, 0), result);
+        assertEquals(new FoundationMigrationTool.EntryResult(6, 0), result);
         assertArrayEquals(new char[password.length], password);
         assertEquals(1, fixture.emptyReads.get());
         assertEquals(3, fixture.snapshotReads.get());
         assertEquals(1, fixture.historyCreates.get());
         assertEquals(1, fixture.historyIndexes.get());
-        assertEquals(14, fixture.businessDdl.get());
-        assertEquals(5, fixture.history.size());
+        assertEquals(15, fixture.businessDdl.get());
+        assertEquals(6, fixture.history.size());
         assertTrue(fixture.history.stream().allMatch(h -> Target.CD_IT.user.equals(h.installedBy())));
         assertTrue(fixture.explicitValidateReads.get() > 0);
         assertFalse(fixture.issuedConnections.isEmpty());
@@ -152,7 +152,7 @@ class FoundationMigrationToolTests {
         assertEquals(0, fixture.historyCreates.get());
         assertEquals(0, fixture.historyIndexes.get());
         assertEquals(0, fixture.businessDdl.get());
-        assertEquals(5, fixture.history.size());
+        assertEquals(6, fixture.history.size());
         assertEquals("OK".equals(scenario) ? 3 : 1, fixture.snapshotReads.get());
         if ("OK".equals(scenario)) assertTrue(fixture.explicitValidateReads.get() > 0);
         else assertEquals(0, fixture.lockReleases.get());
@@ -187,7 +187,7 @@ class FoundationMigrationToolTests {
         var entry = mock(org.flywaydb.core.api.MigrationInfo.class);
         when(entry.getState()).thenReturn("UNEXPECTED_STATE".equals(scenario)
                 ? org.flywaydb.core.api.MigrationState.FUTURE_SUCCESS : org.flywaydb.core.api.MigrationState.SUCCESS);
-        var all = new org.flywaydb.core.api.MigrationInfo["MISSING".equals(scenario) ? 4 : 5];
+        var all = new org.flywaydb.core.api.MigrationInfo["MISSING".equals(scenario) ? 5 : 6];
         java.util.Arrays.fill(all, entry);
         when(flyway.info()).thenReturn(info);
         when(info.all()).thenReturn(all);
@@ -215,9 +215,9 @@ class FoundationMigrationToolTests {
                 (expectation, secret, prepared, console) -> {
                     assertEquals(jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL, expectation.environment());
                     assertEquals("10.4.32-MariaDB", expectation.version());
-                    return new FoundationMigrationTool.EntryResult(5, null);
+                    return new FoundationMigrationTool.EntryResult(6, null);
                 });
-        assertEquals(5, result.firstApplied());
+        assertEquals(6, result.firstApplied());
         assertArrayEquals(new char[password.length], password);
         var env = jp.jobridge.attendance.config.DatabaseEnvironment.SCHOOL;
         assertDoesNotThrow(() -> MigrationSafetyValidator.checkInput(Target.TEST, env.url("test"), Target.TEST.user,
@@ -270,16 +270,16 @@ class FoundationMigrationToolTests {
             result = runC05Entry(terminal, resources, verifier, driver);
         }
 
-        assertEquals(new FoundationMigrationTool.EntryResult(5, approveT07 ? 0 : null), result);
+        assertEquals(new FoundationMigrationTool.EntryResult(6, approveT07 ? 0 : null), result);
         assertArrayEquals(new char[password.length], password);
         assertEquals(1, fixture.emptyReads.get());
         assertEquals(approveT07 ? 3 : 1, fixture.snapshotReads.get());
         assertEquals(1, fixture.historyCreates.get());
         assertEquals(1, fixture.historyIndexes.get());
-        assertEquals(14, fixture.businessDdl.get());
+        assertEquals(15, fixture.businessDdl.get());
         assertEquals(verifier.businessTables().stream().map(C05MigrationVerification.Table::name)
                 .collect(Collectors.toSet()), fixture.businessTables);
-        assertEquals(5, fixture.history.size());
+        assertEquals(6, fixture.history.size());
         assertEquals(approveT07, fixture.explicitValidateReads.get() > 0);
         assertTrue(fixture.lockReleases.get() > 0);
         assertTrue(fixture.wsrepLookupReads.get() > 0);
@@ -1020,7 +1020,7 @@ class FoundationMigrationToolTests {
                 (mode, target, source, resources) -> {
                     assertEquals(MigrationSafetyValidator.Mode.VALIDATE, mode);
                     assertEquals(Target.TEST, target);
-                    assertEquals(5, resources.getResources("V", new String[]{".sql"}).size());
+                    assertEquals(6, resources.getResources("V", new String[]{".sql"}).size());
                     assertDoesNotThrow(() -> verify(statement, atLeast(2)).setQueryTimeout(5));
                     received.set(source);
                     throw new IllegalStateException("fake-secret");

@@ -70,7 +70,7 @@ class MigrationSafetyValidatorTests {
     @Test void acceptsApprovedFiveAndPreservesExactBytes() throws IOException {
         var input = resources();
         var verified = MigrationSafetyValidator.verify(input);
-        assertEquals(5, verified.names().size());
+        assertEquals(6, verified.names().size());
         for (String name : verified.names()) assertArrayEquals(input.get(name), verified.text(name).getBytes(StandardCharsets.UTF_8));
     }
     @Test void rejectsMissingResource() throws IOException {
@@ -100,7 +100,7 @@ class MigrationSafetyValidatorTests {
         var input = resources(); var verified = MigrationSafetyValidator.verify(input);
         String name = input.keySet().iterator().next(); String original = verified.text(name);
         input.get(name)[0] ^= 1; input.clear();
-        assertEquals(original, verified.text(name)); assertEquals(5, verified.names().size());
+        assertEquals(original, verified.text(name)); assertEquals(6, verified.names().size());
         assertThrows(UnsupportedOperationException.class, () -> verified.names().clear());
         assertThrows(IllegalStateException.class, () -> verified.text("V006__fake.sql"));
     }

@@ -11,6 +11,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
@@ -28,13 +29,16 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Timeout(15)
 class Imp02CdDatabaseEntryTests {
     private static final String[] ARGS = {"--imp02cd-connection-check", "--environment=home", "--target=cd_it"};
+    private static final String[] BUSINESS = {"--imp02cd-business", "--environment=home", "--target=cd_it"};
     private static final String URL = "jdbc:mariadb://127.0.0.1:3307/jobridge_attendance_cd_it";
     private static final String USER = "jobridge_cd_it_app";
     private static final String ACCOUNT = USER + "@localhost";
+    private static final String VERIFY_ACCOUNT = "jobridge_cd_it_verify@localhost";
     private static final String VERSION = "10.11.20-MariaDB";
     private static final String DIRECTORY = "C:\\dev\\codex\\mariadb-isolated\\data\\";
     private static final String LOGIN = "fixture_initial_admin";
@@ -46,13 +50,89 @@ class Imp02CdDatabaseEntryTests {
     @Test
     void bothFixedHostModesRefuseBeforeConsoleDriverOrApprovalPhrase() {
         var terminal = mock(Imp02CdDatabaseEntry.HostTerminal.class);
-        for (String[] args : new String[][]{ARGS, {"--imp02cd-business", "--environment=home", "--target=cd_it"}}) {
+        for (String[] args : new String[][]{ARGS, BUSINESS}) {
             assertEquals(GATE_CLOSED, Imp02CdDatabaseEntry.run(args, terminal, () -> fail("driver"),
                     value -> fail("evidence")));
         }
         assertEquals(ARGUMENTS, Imp02CdDatabaseEntry.run(new String[]{ARGS[0], ARGS[1], "--target=test"},
                 terminal, () -> fail("driver"), value -> fail("evidence")));
         verifyNoInteractions(terminal);
+    }
+
+    @Test
+    void businessRequiresDedicatedArgumentsAndAnInteractiveTerminal() {
+        var terminal = mock(Imp02CdDatabaseEntry.HostTerminal.class);
+        assertEquals(ARGUMENTS, Imp02CdDatabaseEntry.runBusiness(ARGS, terminal, () -> fail("driver"),
+                value -> fail("evidence"), (driver, password, verifier, runId, evidence) -> fail("cases")));
+        assertEquals(CONSOLE_REQUIRED, Imp02CdDatabaseEntry.runBusiness(BUSINESS, null, () -> fail("driver"),
+                value -> fail("evidence"), (driver, password, verifier, runId, evidence) -> fail("cases")));
+        verifyNoInteractions(terminal);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
+    void businessRejectsWrongRunIdTargetPrincipalOrApprovalBeforeCredentials(int position) {
+        var terminal = new BusinessTerminal();
+        terminal.answers[position] = position == 0 ? "invalid-run-id" : "unexpected";
+        var expected = position == 0 ? RUN_ID : position < 6 ? TARGET : APPROVAL_REQUIRED;
+        assertEquals(expected, Imp02CdDatabaseEntry.runBusiness(BUSINESS, terminal, () -> fail("driver"),
+                value -> fail("evidence"), (driver, password, verifier, runId, evidence) -> fail("cases")));
+        assertEquals(0, terminal.passwordReads);
+    }
+
+    @Test
+    void businessRejectsEqualPasswordsAndErasesBothBeforeDriverSelection() {
+        var terminal = new BusinessTerminal();
+        terminal.reader = terminal.writer.clone();
+        assertEquals(PASSWORD_REQUIRED, Imp02CdDatabaseEntry.runBusiness(BUSINESS, terminal, () -> fail("driver"),
+                value -> fail("evidence"), (driver, password, verifier, runId, evidence) -> fail("cases")));
+        assertArrayEquals(new char[terminal.writer.length], terminal.writer);
+        assertArrayEquals(new char[terminal.reader.length], terminal.reader);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void businessDispatchesAfterTwoVerifiedLoansAndErasesCredentialsWithoutPrintingThem(boolean succeeds) throws Exception {
+        var terminal = new BusinessTerminal();
+        var app = new Jdbc();
+        var verify = new Jdbc();
+        when(verify.fixture.rows.getString(4)).thenReturn(VERIFY_ACCOUNT);
+        var connector = mock(Driver.class);
+        var principals = new ArrayList<String>();
+        when(connector.connect(eq(URL), any())).thenAnswer(call -> {
+            Properties properties = call.getArgument(1);
+            String username = properties.getProperty("user");
+            principals.add(username);
+            if (USER.equals(username)) {
+                assertEquals("writer-fixture", properties.getProperty("password"));
+                return app.fixture.connection;
+            }
+            assertEquals("jobridge_cd_it_verify", username);
+            assertEquals("reader-fixture", properties.getProperty("password"));
+            return verify.fixture.connection;
+        });
+        var messages = new ArrayList<String>();
+        var dispatched = new AtomicInteger();
+        assertEquals(succeeds ? PASS : STOPPED, Imp02CdDatabaseEntry.runBusiness(BUSINESS, terminal, () -> connector,
+                messages::add, (driver, password, verifier, runId, evidence) -> {
+                    dispatched.incrementAndGet();
+                    assertSame(connector, driver);
+                    assertEquals("writer-fixture", password);
+                    assertNotNull(verifier);
+                    assertEquals("ready01", runId);
+                    assertTrue(app.closed.get());
+                    assertFalse(verify.closed.get());
+                    if (!succeeds) throw new SQLException("reader-fixture writer-fixture");
+                }));
+        assertEquals(1, dispatched.get());
+        assertEquals(List.of("jobridge_cd_it_verify", USER), principals);
+        assertTrue(verify.closed.get());
+        assertArrayEquals(new char[terminal.writer.length], terminal.writer);
+        assertArrayEquals(new char[terminal.reader.length], terminal.reader);
+        var expectedMessages = new ArrayList<>(List.of("RUN_ID=ready01 PHASE=CONNECTION START",
+                "RUN_ID=ready01 PHASE=CONNECTION PASS"));
+        if (succeeds) expectedMessages.add("RUN_ID=ready01 PHASE=RELEASE PASS");
+        assertEquals(expectedMessages, messages);
     }
 
     @Test
@@ -360,6 +440,19 @@ class Imp02CdDatabaseEntryTests {
         }).when(rows).getLong("locked_until_epoch_ms");
         when(rows.wasNull()).thenAnswer(call -> nullValue.getAndSet(false));
         return rows;
+    }
+
+    private static final class BusinessTerminal implements Imp02CdDatabaseEntry.HostTerminal {
+        final String[] answers = {"ready01", URL, VERSION, DIRECTORY, ACCOUNT, VERIFY_ACCOUNT,
+                "VERIFIED ALL 14 TABLES EMPTY AND NO OTHER WRITER", "APPROVE IMP02CD HOME CD_IT EMPTY EXCLUSIVE NONADMIN"};
+        final char[] writer = "writer-fixture".toCharArray();
+        char[] reader = "reader-fixture".toCharArray();
+        int lines;
+        int passwordReads;
+
+        @Override public String line(String prompt) { return answers[lines++]; }
+        @Override public char[] password() { passwordReads++; return writer; }
+        @Override public char[] verifyPassword() { passwordReads++; return reader; }
     }
 
     private static final class Terminal implements C06DatabaseEntry.Terminal {

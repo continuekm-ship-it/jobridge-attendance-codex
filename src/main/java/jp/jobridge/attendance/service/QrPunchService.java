@@ -45,12 +45,18 @@ public final class QrPunchService {
             if(state==State.STOP)throw new IllegalStateException("QR_STOP_HAS_NO_FINAL_RESULT");
             if(state==State.BUSINESS_REJECT){
                 if(saved!=null)throw new IllegalArgumentException("REJECT_WITH_ATTENDANCE_UPDATE");
+                if(user==null)return QrPunchResult.reject(Code.INVALID_QR,null); // unknown or revoked QR: no user is disclosed
                 return QrPunchResult.reject(Code.valueOf(decision.name()),user.id());
             }
             if(saved==null||!after(saved.id()).equals(saved))throw new IllegalArgumentException("QR_SAVED_ROW_MISMATCH");
             return new QrPunchResult(Code.SUCCESS,before==null?Type.CHECK_IN:Type.CHECK_OUT,user.id(),saved.id(),now/1000,user.name());
         }
         @Override public String toString(){return "QrPunchPlan["+state+","+decision+"]";}
+    }
+    /** Unknown or revoked QR: a stored INVALID_QR rejection without any user, attendance or scan-state change. */
+    public Plan invalidQr(long terminalId,long now){
+        if(terminalId<=0||now<0)return stop(Decision.INVALID_SNAPSHOT);
+        return new Plan(State.BUSINESS_REJECT,null,null,null,terminalId,now,null,null);
     }
     private static Plan stop(Decision d){return new Plan(State.STOP,d,null,null,0,0,null,null);}
     public Plan plan(User user,long terminalId,long now,Long lastSuccess,List<Attendance> rows,Schedule schedule){

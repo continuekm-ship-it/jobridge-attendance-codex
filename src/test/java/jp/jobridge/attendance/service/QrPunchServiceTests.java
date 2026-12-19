@@ -43,4 +43,13 @@ class QrPunchServiceTests {
     @Test void overflowOrFutureUpdateStops(){assertEquals(STOP,plan(null,null,row(42,false,false,AttendanceType.ONSITE,RegistrationMethod.MANUAL,Long.MAX_VALUE,NOW-1)).state());assertEquals(STOP,plan(null,null,row(42,false,false,AttendanceType.ONSITE,RegistrationMethod.MANUAL,4,NOW+1)).state());}
     @Test void resultCandidateBindsExactRow(){var p=plan(null,BASE);var a=p.after(99);var r=p.resultCandidate(a);assertEquals(QrPunchResult.Type.CHECK_IN,r.type());assertEquals(Long.valueOf(99),r.attendanceId());assertEquals(Long.valueOf(NOW/1000),r.actualAtEpochS());assertEquals(USER.name(),r.displayName());assertThrows(IllegalArgumentException.class,()->p.resultCandidate(OPEN));}
     @Test void endResultAndNoPretendSuccess(){var p=plan(null,null,OPEN);assertEquals(QrPunchResult.Type.CHECK_OUT,p.resultCandidate(p.after(42)).type());assertThrows(IllegalArgumentException.class,()->p.resultCandidate(null));}
+    @org.junit.jupiter.api.Test void invalidQrPlanIsAUserlessRejectionWithoutAnyUpdate() {
+        var plan = new QrPunchService().invalidQr(7, 1_000);
+        org.junit.jupiter.api.Assertions.assertEquals(QrPunchService.State.BUSINESS_REJECT, plan.state());
+        var result = plan.resultCandidate(null);
+        org.junit.jupiter.api.Assertions.assertEquals(jp.jobridge.attendance.dto.QrPunchResult.Code.INVALID_QR, result.code());
+        org.junit.jupiter.api.Assertions.assertNull(result.userId());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> plan.after(1));
+        org.junit.jupiter.api.Assertions.assertEquals(QrPunchService.State.STOP, new QrPunchService().invalidQr(0, 1_000).state());
+    }
 }

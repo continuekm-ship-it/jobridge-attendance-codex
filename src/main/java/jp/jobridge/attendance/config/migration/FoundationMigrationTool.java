@@ -273,13 +273,13 @@ public final class FoundationMigrationTool {
         if (verbose) throw new EntryRejected("C05_LOGGING_CONFIGURATION");
     }
 
-    // For an existing-five resume only: validate and reject every state other than exactly five SUCCESS.
+    // For an existing-six resume only: validate and reject every state other than exactly six SUCCESS.
     // The preceding fixed-resource and snapshot verification independently checks each history row.
     static void requireNoPending(Flyway flyway) {
         flyway.validate();
         var info = flyway.info();
         var all = info.all();
-        if (info.pending().length != 0 || all.length != 5
+        if (info.pending().length != 0 || all.length != 6
                 || Arrays.stream(all).anyMatch(item -> item.getState() != MigrationState.SUCCESS)) {
             throw new EntryRejected("C05_RESUME_PENDING_OR_UNEXPECTED_STATE");
         }

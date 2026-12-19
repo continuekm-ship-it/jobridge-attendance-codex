@@ -19,7 +19,8 @@ final class MigrationSafetyValidator {
             "V002__create_schedule_tables.sql", "96f81c53b8595c5b2109758ec45a0107d2a7d6726bed13d00bf518f0d06b5374",
             "V003__create_attendance_tables.sql", "0bd75b14171711a779dfc9b84cb96e406ba3855292882c0b5f00c9293a041f10",
             "V004__create_qr_tables.sql", "79be0a56e546561992a8e5234e1f403c23d095fae4fd25b246f5bdac1bd3c01c",
-            "V005__create_operation_tables.sql", "89de2fb093180282371cac91c14ed68bc5d799150d447f0ac977439e92d3dc6b");
+            "V005__create_operation_tables.sql", "89de2fb093180282371cac91c14ed68bc5d799150d447f0ac977439e92d3dc6b",
+            "V006__create_qr_terminal_guard.sql", "255b25d117202b7f6f4a7e6325778259b7c400bb996c957de240779e2aa4395a");
 
     private MigrationSafetyValidator() { }
 

@@ -30,8 +30,8 @@ import tools.jackson.databind.ObjectMapper;
 /** Fixed C05 schema comparison. Reading a snapshot neither configures nor runs Flyway. */
 final class C05MigrationVerification {
     private static final String RESOURCE = "/c05-verification/expected-schema.json";
-    private static final String SHA = "3b5e8018c161a269c06d8e5f4eb15ea480153cdff5faff8d06847a0e28fd93c2";
-    private static final int RESOURCE_SIZE = 74_007;
+    private static final String SHA = "6cd877c3f1f7f85a9d39de1d96326b061bc9ff7e5cc96a649f77d610b315697d";
+    private static final int RESOURCE_SIZE = 80_088;
     private static final String SCHEMA = "jobridge_attendance_test";
     private static final String HISTORY = "flyway_schema_history";
     private static final String PRINCIPAL = "jobridge_test_migrator";
@@ -227,9 +227,9 @@ final class C05MigrationVerification {
                 }
             }
         }
-        require(tables.size() == 14 && columns.size() == 136 && migrations.size() == 5
+        require(tables.size() == 15 && columns.size() == 144 && migrations.size() == 6
                 && columns.stream().filter(c -> "stored generated".equals(c.extra)).count() == 2
-                && counts.equals(Map.of("PK", 14, "FK", 24, "CHECK", 55, "UNIQUE", 7, "INDEX", 26)),
+                && counts.equals(Map.of("PK", 15, "FK", 25, "CHECK", 63, "UNIQUE", 7, "INDEX", 26)),
                 "EXPECTED_COUNTS");
         // A foreign key already covered by a declared leftmost index prefix needs no generated index.
         for (var foreign : constraints) {
@@ -919,7 +919,7 @@ final class C05MigrationVerification {
             started = true;
             backend.requireEmpty();
             int applied = backend.migrate();
-            require(applied == 5, "T06_APPLIED_COUNT");
+            require(applied == 6, "T06_APPLIED_COUNT");
             Snapshot snapshot = backend.snapshot();
             verify(snapshot);
             initial = snapshot;

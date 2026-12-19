@@ -37,8 +37,8 @@ class C05MigrationVerificationTests {
     @Test void closedCdItTargetReusesTheVerifiedC05Inventory() {
         var resources = VerifiedMigrationResourceProvider.fromApplicationArtifact();
         var verification = C05MigrationVerification.load(resources, MigrationSafetyValidator.Target.CD_IT);
-        assertEquals(14, verification.businessTables().size());
-        assertEquals(136, verification.businessColumns().size());
+        assertEquals(15, verification.businessTables().size());
+        assertEquals(144, verification.businessColumns().size());
         assertTrue(verification.businessConstraints().stream().filter(c -> c.refSchema() != null)
                 .allMatch(c -> "jobridge_attendance_cd_it".equals(c.refSchema())));
     }
@@ -56,7 +56,7 @@ class C05MigrationVerificationTests {
         assertThrows(Rejected.class, () -> dedicated.requireEmpty(source(snapshot, false, capture)));
         dedicated.verify(dedicated.read(source(snapshot, false, capture)));
         assertEquals(3, queries.stream().filter(q -> q.contains("information_schema.TABLES")).count());
-        assertEquals(14, queries.stream().filter(q -> q.startsWith("SELECT COUNT(*)")).count());
+        assertEquals(15, queries.stream().filter(q -> q.startsWith("SELECT COUNT(*)")).count());
     }
 
     private static final String HISTORY = "flyway_schema_history";
@@ -216,7 +216,7 @@ class C05MigrationVerificationTests {
         var snapshot = fixture();
         var source = source(snapshot, false);
         assertDoesNotThrow(() -> verifier.verify(verifier.read(source)));
-        verify(source.getConnection().createStatement(), times(14))
+        verify(source.getConnection().createStatement(), times(15))
                 .executeQuery(matches("SELECT COUNT\\(\\*\\) FROM `jobridge_attendance_test`\\.`[a-z_]+`"));
         verify(source.getConnection()).close();
         assertDoesNotThrow(() -> verifier.requireEmpty(source(snapshot, true)));
@@ -308,7 +308,7 @@ class C05MigrationVerificationTests {
     @Test
     void c05A05_requiresExplicitT07AfterSuccessfulT06() {
         Backend backend = mock(Backend.class);
-        when(backend.migrate()).thenReturn(5, 0);
+        when(backend.migrate()).thenReturn(6, 0);
         when(backend.snapshot()).thenReturn(fixture());
         var run = verifier.new Run(backend);
         assertThrows(Rejected.class, () -> run.t07(true));
@@ -332,7 +332,7 @@ class C05MigrationVerificationTests {
         Backend backend = mock(Backend.class);
         var snapshot = fixture();
         when(backend.snapshot()).thenReturn(snapshot);
-        when(backend.migrate()).thenReturn("INITIAL_COUNT".equals(failure) ? 4 : 5, "REAPPLIED".equals(failure) ? 1 : 0);
+        when(backend.migrate()).thenReturn("INITIAL_COUNT".equals(failure) ? 5 : 6, "REAPPLIED".equals(failure) ? 1 : 0);
         if ("INITIAL_READ".equals(failure)) when(backend.snapshot()).thenThrow(new IllegalStateException("read"));
         if ("BEFORE_T07".equals(failure)) when(backend.snapshot()).thenReturn(snapshot, changedHistory(snapshot));
         if ("READ_AFTER".equals(failure)) when(backend.snapshot()).thenReturn(snapshot, snapshot, changedHistory(snapshot));
@@ -569,11 +569,11 @@ class C05MigrationVerificationTests {
     @Test
     void measuredRun07SchemaAndHistory() throws SQLException {
         var snapshot = verifier.read(measuredSource((kind, data) -> { }));
-        assertEquals(15, snapshot.tables().size());
-        assertEquals(146, snapshot.columns().size());
-        assertEquals(55, snapshot.constraints().stream().filter(c -> "CHECK".equals(c.kind())).count());
-        assertEquals(5, snapshot.history().size());
-        assertEquals(List.of(-735003332, -1054180723, -846848979, -987599104, 187240470),
+        assertEquals(16, snapshot.tables().size());
+        assertEquals(154, snapshot.columns().size());
+        assertEquals(63, snapshot.constraints().stream().filter(c -> "CHECK".equals(c.kind())).count());
+        assertEquals(6, snapshot.history().size());
+        assertEquals(List.of(-735003332, -1054180723, -846848979, -987599104, 187240470, -2071509815),
                 snapshot.history().stream().map(History::checksum).toList());
         assertDoesNotThrow(() -> verifier.verify(snapshot));
     }
@@ -671,6 +671,7 @@ class C05MigrationVerificationTests {
             TABLE	qr_credentials	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
             TABLE	qr_requests	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
             TABLE	qr_scan_state	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
+            TABLE	qr_terminal_guard	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
             TABLE	settings	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
             TABLE	staff	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
             TABLE	terminals	BASE TABLE	InnoDB	utf8mb4_general_ci	utf8mb4
@@ -769,6 +770,14 @@ class C05MigrationVerificationTests {
             COLUMN	qr_requests	result_snapshot	10	longtext	longtext	4294967295	NULL	NULL	NULL	YES	NULL		utf8mb4	utf8mb4_general_ci	NULL
             COLUMN	qr_scan_state	user_id	1	bigint	bigint(20)	NULL	19	0	NULL	NO	NULL		NULL	NULL	NULL
             COLUMN	qr_scan_state	last_success_at_epoch_ms	2	bigint	bigint(20)	NULL	19	0	NULL	NO	NULL		NULL	NULL	NULL
+            COLUMN	qr_terminal_guard	terminal_id	1	bigint	bigint(20)	NULL	19	0	NULL	NO	NULL		NULL	NULL	NULL
+            COLUMN	qr_terminal_guard	guard_state	2	varchar	varchar(32)	32	NULL	NULL	NULL	NO	NULL		ascii	ascii_bin	NULL
+            COLUMN	qr_terminal_guard	pending_request_hash	3	char	char(64)	64	NULL	NULL	NULL	YES	NULL		ascii	ascii_bin	NULL
+            COLUMN	qr_terminal_guard	pending_fingerprint	4	char	char(64)	64	NULL	NULL	NULL	YES	NULL		ascii	ascii_bin	NULL
+            COLUMN	qr_terminal_guard	pending_since_epoch_ms	5	bigint	bigint(20)	NULL	19	0	NULL	YES	NULL		NULL	NULL	NULL
+            COLUMN	qr_terminal_guard	stop_reason	6	varchar	varchar(64)	64	NULL	NULL	NULL	YES	NULL		ascii	ascii_bin	NULL
+            COLUMN	qr_terminal_guard	updated_at_epoch_ms	7	bigint	bigint(20)	NULL	19	0	NULL	NO	NULL		NULL	NULL	NULL
+            COLUMN	qr_terminal_guard	version	8	bigint	bigint(20)	NULL	19	0	NULL	NO	NULL		NULL	NULL	NULL
             COLUMN	settings	key	1	varchar	varchar(64)	64	NULL	NULL	NULL	NO	NULL		ascii	ascii_bin	NULL
             COLUMN	settings	value	2	text	text	65535	NULL	NULL	NULL	NO	NULL		utf8mb4	utf8mb4_general_ci	NULL
             COLUMN	settings	updated_by_staff_id	3	bigint	bigint(20)	NULL	19	0	NULL	NO	NULL		NULL	NULL	NULL
@@ -857,6 +866,8 @@ class C05MigrationVerificationTests {
             KEY_COLUMN	qr_requests	PRIMARY	1	request_id	NULL	NULL	NULL	NULL
             KEY_COLUMN	qr_scan_state	fk_qr_scan_state_user_id	1	user_id	jobridge_attendance_test	users	id	1
             KEY_COLUMN	qr_scan_state	PRIMARY	1	user_id	NULL	NULL	NULL	NULL
+            KEY_COLUMN	qr_terminal_guard	fk_qr_terminal_guard_terminal_id	1	terminal_id	jobridge_attendance_test	terminals	id	1
+            KEY_COLUMN	qr_terminal_guard	PRIMARY	1	terminal_id	NULL	NULL	NULL	NULL
             KEY_COLUMN	settings	fk_settings_updated_by_staff_id	1	updated_by_staff_id	jobridge_attendance_test	staff	id	1
             KEY_COLUMN	settings	PRIMARY	1	key	NULL	NULL	NULL	NULL
             KEY_COLUMN	staff	PRIMARY	1	id	NULL	NULL	NULL	NULL
@@ -891,6 +902,7 @@ class C05MigrationVerificationTests {
             REFERENCE	qr_requests	fk_qr_requests_terminal_id	RESTRICT	RESTRICT	terminals	jobridge_attendance_test	NONE
             REFERENCE	qr_requests	fk_qr_requests_user_id	RESTRICT	RESTRICT	users	jobridge_attendance_test	NONE
             REFERENCE	qr_scan_state	fk_qr_scan_state_user_id	RESTRICT	RESTRICT	users	jobridge_attendance_test	NONE
+            REFERENCE	qr_terminal_guard	fk_qr_terminal_guard_terminal_id	RESTRICT	RESTRICT	terminals	jobridge_attendance_test	NONE
             REFERENCE	settings	fk_settings_updated_by_staff_id	RESTRICT	RESTRICT	staff	jobridge_attendance_test	NONE
             REFERENCE	terminals	fk_terminals_registered_by_staff_id	RESTRICT	RESTRICT	staff	jobridge_attendance_test	NONE
             REFERENCE	terminals	fk_terminals_revoked_by_staff_id	RESTRICT	RESTRICT	staff	jobridge_attendance_test	NONE
@@ -931,6 +943,14 @@ class C05MigrationVerificationTests {
             CHECK	qr_requests	chk_qr_requests_result_shape	`result_type` is null and `actual_at_epoch_s` is null or `result_type` is not null and `user_id` is not null and `attendance_id` is not null and `actual_at_epoch_s` is not null and `result_snapshot` is not null
             CHECK	qr_requests	chk_qr_requests_result_type	`result_type` is null or `result_type` in ('CHECK_IN','CHECK_OUT')
             CHECK	qr_requests	chk_qr_requests_snapshot_json	`result_snapshot` is null or json_valid(`result_snapshot`) = 1
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_fingerprint	`pending_fingerprint` is null or `pending_fingerprint` regexp '^[0-9a-f]{64}$'
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_hash	`pending_request_hash` is null or `pending_request_hash` regexp '^[0-9a-f]{64}$'
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_pending_all_or_none	`pending_request_hash` is null and `pending_fingerprint` is null and `pending_since_epoch_ms` is null or `pending_request_hash` is not null and `pending_fingerprint` is not null and `pending_since_epoch_ms` is not null and `pending_since_epoch_ms` >= 0 and `pending_since_epoch_ms` <= `updated_at_epoch_ms`
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_reason	`stop_reason` is null or `stop_reason` in ('INITIAL','INCONSISTENT','UNCERTAIN','RECOVERY','ADMINISTRATOR')
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_shape	`guard_state` = 'READY' and `pending_request_hash` is null and `stop_reason` is null or `guard_state` in ('RESERVED','PROCESSING','RESULT_READY') and `pending_request_hash` is not null and `stop_reason` is null or `guard_state` = 'BLOCKED' and `stop_reason` is not null
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_state	`guard_state` in ('READY','RESERVED','PROCESSING','RESULT_READY','BLOCKED')
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_times	`updated_at_epoch_ms` >= 0
+            CHECK	qr_terminal_guard	chk_qr_terminal_guard_version	`version` >= 1
             CHECK	settings	chk_settings_version	`version` >= 1
             CHECK	staff	chk_staff_auth_version	`auth_version` >= 1
             CHECK	staff	chk_staff_failed_login_count	`failed_login_count` >= 0
@@ -1016,6 +1036,16 @@ class C05MigrationVerificationTests {
             CONSTRAINT	qr_requests	PRIMARY	PRIMARY KEY
             CONSTRAINT	qr_scan_state	fk_qr_scan_state_user_id	FOREIGN KEY
             CONSTRAINT	qr_scan_state	PRIMARY	PRIMARY KEY
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_fingerprint	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_hash	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_pending_all_or_none	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_reason	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_shape	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_state	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_times	CHECK
+            CONSTRAINT	qr_terminal_guard	chk_qr_terminal_guard_version	CHECK
+            CONSTRAINT	qr_terminal_guard	fk_qr_terminal_guard_terminal_id	FOREIGN KEY
+            CONSTRAINT	qr_terminal_guard	PRIMARY	PRIMARY KEY
             CONSTRAINT	settings	chk_settings_version	CHECK
             CONSTRAINT	settings	fk_settings_updated_by_staff_id	FOREIGN KEY
             CONSTRAINT	settings	PRIMARY	PRIMARY KEY
@@ -1097,6 +1127,7 @@ class C05MigrationVerificationTests {
             INDEX	qr_requests	idx_qr_requests_user_id	1	BTREE			NO	1	user_id	A	NULL	NULL
             INDEX	qr_requests	PRIMARY	0	BTREE			NO	1	request_id	A	NULL	NULL
             INDEX	qr_scan_state	PRIMARY	0	BTREE			NO	1	user_id	A	NULL	NULL
+            INDEX	qr_terminal_guard	PRIMARY	0	BTREE			NO	1	terminal_id	A	NULL	NULL
             INDEX	settings	idx_settings_updated_by_staff_id	1	BTREE			NO	1	updated_by_staff_id	A	NULL	NULL
             INDEX	settings	PRIMARY	0	BTREE			NO	1	key	A	NULL	NULL
             INDEX	staff	PRIMARY	0	BTREE			NO	1	id	A	NULL	NULL
@@ -1122,6 +1153,7 @@ class C05MigrationVerificationTests {
             HISTORY	3	003	create attendance tables	SQL	db/migration/V003__create_attendance_tables.sql	-846848979	<fixture-actor>	<fixture-timestamp>	12	1
             HISTORY	4	004	create qr tables	SQL	db/migration/V004__create_qr_tables.sql	-987599104	<fixture-actor>	<fixture-timestamp>	14	1
             HISTORY	5	005	create operation tables	SQL	db/migration/V005__create_operation_tables.sql	187240470	<fixture-actor>	<fixture-timestamp>	12	1
+            HISTORY	6	006	create qr terminal guard	SQL	db/migration/V006__create_qr_terminal_guard.sql	-2071509815	<fixture-actor>	<fixture-timestamp>	9	1
             """;
 
     private static ResultSet rows(List<Object[]> data) throws SQLException {
