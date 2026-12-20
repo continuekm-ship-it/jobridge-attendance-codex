@@ -9,7 +9,8 @@ function Quote([string]$v) { "'" + $v.Replace('\','\\').Replace("'","''") + "'" 
 $info = & $Mysql -h 127.0.0.1 -P 3306 -u root -N -B -e "SELECT VERSION(), @@port, @@datadir" 2>&1
 if ($LASTEXITCODE -ne 0) { throw "ROOT_LOGIN_FAILED (XAMPP root normally has an empty password; if the school set one, set MYSQL_PWD for this window only: `$env:MYSQL_PWD = typed)" }
 Write-Host "SERVER: $info"
-if ("$info" -notmatch '^10\.4\.32-MariaDB\s+3306\s+C:\\xampp\\mysql\\data\\') { throw 'UNEXPECTED_SERVER (expected 10.4.32-MariaDB, 3306, C:\xampp\mysql\data\)' }
+$infoNorm = ("$info" -replace '\\\\', '\')
+if ($infoNorm -notmatch '^10\.4\.32-MariaDB\s+3306\s+C:\\xampp\\mysql\\data\\') { throw 'UNEXPECTED_SERVER (expected 10.4.32-MariaDB, 3306, C:\xampp\mysql\data\)' }
 $exists = & $Mysql -h 127.0.0.1 -P 3306 -u root -N -B -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='jobridge_attendance_local_it'"
 $users = & $Mysql -h 127.0.0.1 -P 3306 -u root -N -B -e "SELECT COUNT(*) FROM mysql.user WHERE user IN ('jobridge_local_it_admin','jobridge_local_it_app')"
 if ("$exists" -ne '0' -or "$users" -ne '0') { throw 'ALREADY_EXISTS (schema or accounts present; do not re-run, ask first)' }
