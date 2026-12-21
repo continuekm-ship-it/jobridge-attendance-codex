@@ -179,7 +179,7 @@ class AuthenticationWebTests {
     @Test void w16SetsNoStoreFixedLocationAndCookiePolicy() throws Exception {
         var signedIn = mvc.perform(login("fictional", OLD).secure(true)
                         .param("next", "https://untrusted.invalid"))
-                .andExpect(header().string("Location", "/session/status"))
+                .andExpect(header().string("Location", "/dashboard"))
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andReturn();
         var session = session(signedIn);
@@ -226,7 +226,7 @@ class AuthenticationWebTests {
         mvc.perform(get("/session/status").session(other)).andExpect(status().isUnauthorized());
         assertTrue(other.isInvalid());
         var newLogin = mvc.perform(login("fictional", NEW)).andExpect(status().isSeeOther())
-                .andExpect(header().string("Location", "/session/status")).andReturn();
+                .andExpect(header().string("Location", "/dashboard")).andReturn();
         mvc.perform(get("/session/status").session(session(newLogin))).andExpect(status().isOk());
         assertUnifiedFailure("fictional", OLD);
     }

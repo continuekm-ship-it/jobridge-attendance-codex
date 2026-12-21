@@ -6,6 +6,7 @@
     const kind = root.dataset.kind, date = root.dataset.date;
     const endpoint = root.dataset.endpoint, sessionUrl = root.dataset.session;
     let pageUrl = root.dataset.pageUrl, enabled = root.dataset.enabled === 'true';
+    let initialCards = null;
     let generation = 0, pending = false, stopped = false, dirty = false, hidden = document.hidden;
     let lastAuth = Date.now(), timer = null, authFailed = false, checkSession = false, recheckVisible = false;
     const period = 5000, offlineLimit = 15000;
@@ -37,17 +38,22 @@
         if(kind==='dashboard'){
             const nodes=el('count-cards').querySelectorAll('.count-value');
             if(!Array.isArray(data.cards)||nodes.length!==data.cards.length)throw Error('invalid cards');
-            data.cards.forEach(c=>decimal(c.value));nodes.forEach((n,i)=>{n.textContent=data.cards[i].value;});
+            data.cards.forEach(c=>decimal(c.value));if(initialCards===null)initialCards=Array.from(nodes,n=>n.textContent);nodes.forEach((n,i)=>{n.textContent=data.cards[i].value;});const stale=el('roster-stale');if(stale)stale.hidden=data.cards.every((c,i)=>c.value===initialCards[i]);
         }else{
             const total=decimal(data.total), page=decimal(data.page), max=decimal(data.maxPage);
             if(page<1n||max<page||!Array.isArray(data.rows)||data.rows.length>20||max!==(total===0n?1n:(total-1n)/20n+1n)||BigInt(data.rows.length)!==(total-(page-1n)*20n>20n?20n:total-(page-1n)*20n))throw Error('invalid page');
             const frag=document.createDocumentFragment();
             for(const r of data.rows){
                 const tr=document.createElement('tr');
-                for(const value of [`${r.name}（ID ${r.userId}）`,r.date,`${r.type}／${r.state}`,r.plan,r.actual,`${r.late}／${r.early}`,r.usage,r.review]){
-                    const td=document.createElement('td');td.textContent=String(value);tr.append(td);
-                }
-                const td=document.createElement('td');if(r.href!==null){const a=document.createElement('a');a.href=safeHref(r.href);a.textContent=r.action;td.append(a);}tr.append(td);frag.append(tr);
+                const cell=(text,cls)=>{const td=document.createElement('td');if(cls)td.className=cls;td.textContent=String(text);tr.append(td);return td;};
+                const badgeClass={'通所中':'s-in','在宅利用中':'s-in','退所済み':'s-done','在宅利用終了':'s-done','未確認':'s-wait','終了未登録':'s-bad','履歴確認':'s-bad','欠席':'s-abs'}[r.state]||'';
+                cell(`${r.name}（ID ${r.userId}）`);cell(r.date,'nw');
+                const st=document.createElement('td');const bd=document.createElement('span');bd.className='badge'+(badgeClass?' '+badgeClass:'');bd.textContent=String(r.state);st.append(bd);
+                const small=text=>{const e=document.createElement('small');e.textContent=String(text);st.append(e);};small(r.type);if(r.review)small(r.review);tr.append(st);
+                cell(r.plan);cell(r.actual,'nw');
+                const planless=String(r.late).startsWith('判定不能（予定なし')&&String(r.early).startsWith('判定不能（予定なし');
+                cell(planless?'予定なし（判定なし）':`遅刻：${r.late}\n早退：${r.early}`,'pre');cell(r.usage,'nw');
+                const td=document.createElement('td');td.className='nw';if(r.href!==null){const a=document.createElement('a');a.href=safeHref(r.href);a.textContent=r.action;td.append(a);}tr.append(td);frag.append(tr);
             }
             const u=new URL(pageUrl,location.href);u.searchParams.set('page',data.page);
             const links=[['prev',page>1n,page-1n],['next',page<max,page+1n]].map(([id,show,n])=>{const href=new URL(u);href.searchParams.set('page',String(n));return [id,show,href.href];});

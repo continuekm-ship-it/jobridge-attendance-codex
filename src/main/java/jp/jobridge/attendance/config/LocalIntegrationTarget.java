@@ -25,6 +25,11 @@ final class LocalIntegrationTarget {
     static final Profile SCHOOL_PROFILE = new Profile("SCHOOL", "jdbc:mariadb://127.0.0.1:3306/" + SCHEMA, DatabaseEnvironment.SCHOOL_VERSION,
             DatabaseEnvironment.SCHOOL_DATADIR + "\\", DatabaseEnvironment.SCHOOL);
 
+    /** QR-IMPL30: a dedicated MariaDB 10.4.32 instance started from the school PC's XAMPP binaries with its OWN data directory on 127.0.0.1:3307 (the shared school server is never used).
+     * Same port as the home server, but the exact version and data directory are checked on every connection, so the two profiles cannot be mixed up. */
+    static final String SCHOOL_ISOLATED_DATA_DIRECTORY = "C:\\dev\\codex\\mariadb-school\\data\\";
+    static final Profile SCHOOL_ISOLATED_PROFILE = new Profile("SCHOOL ISOLATED", URL, DatabaseEnvironment.SCHOOL_VERSION, SCHOOL_ISOLATED_DATA_DIRECTORY, DatabaseEnvironment.HOME);
+
     static DatabaseSessionValidator.Expected expected(Profile profile) {
         return new DatabaseSessionValidator.Expected(profile.version(), SCHEMA, APP + "@localhost", profile == SCHOOL_PROFILE ? DatabaseEnvironment.SCHOOL_DATADIR : profile.dataDirectory(),
                 DatabaseSessionValidator.SQL_MODES, profile.environment());

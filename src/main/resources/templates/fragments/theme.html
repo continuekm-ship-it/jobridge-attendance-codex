@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><title>theme</title>
+<style th:fragment="theme">
+:root{--ink:#17232d;--muted:#52606d;--line:#b8c4ce;--head:#edf2f6;--brand:#124a83;--brand-d:#0d3760;--bg:#f4f7fa;--warn-bg:#fff8e5;--warn:#9a6400;--err-bg:#fdecea;--err:#b3261e}
+*{box-sizing:border-box}
+body{font-family:system-ui,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;font-size:16px;line-height:1.6;color:var(--ink);background:var(--bg);max-width:1100px;margin:0 auto;padding:1.2rem 1.2rem 3rem}
+h1{font-size:1.6rem;margin:.2rem 0 1rem;padding:.6rem .9rem;color:#fff;background:var(--brand);border-radius:6px}
+h2{font-size:1.2rem;margin:1.6rem 0 .6rem;padding-left:.6rem;border-left:5px solid var(--brand)}
+a{color:var(--brand)}
+a:hover{color:var(--brand-d)}
+p{margin:.5rem 0}
+form{margin:1rem 0}
+label{display:inline-block;margin:.4rem 1rem .4rem 0;font-weight:600}
+body>form>label{display:block;max-width:26rem;margin:.8rem 0}
+input,select,textarea{font:inherit;padding:.5rem .6rem;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink);min-height:2.75rem}
+body>form>label>input{display:block;width:100%;margin-top:.25rem}
+input:focus,select:focus,textarea:focus,button:focus,a:focus{outline:3px solid var(--brand);outline-offset:2px}
+button{font:inherit;font-weight:600;padding:.55rem 1.4rem;min-height:2.75rem;color:#fff;background:var(--brand);border:1px solid var(--brand-d);border-radius:4px;cursor:pointer}
+button:hover{background:var(--brand-d)}
+button:disabled{color:#6b7885;background:#e3e8ed;border-color:var(--line);cursor:not-allowed}
+form[action$="/logout"] button{color:var(--brand);background:#fff;border-color:var(--brand)}
+table{border-collapse:collapse;width:100%;margin:1rem 0;background:#fff}
+th,td{border:1px solid var(--line);padding:.55rem .7rem;text-align:left;vertical-align:top}
+th{background:var(--head)}
+tbody tr:nth-child(even){background:#f9fbfc}
+[role=alert]{padding:.7rem .9rem;border-left:5px solid var(--err);background:var(--err-bg);color:#5f1410}
+[role=status]{color:var(--muted)}
+.warn{padding:.7rem .9rem;border-left:5px solid var(--warn);background:var(--warn-bg)}
+[hidden]{display:none!important}
+@media (max-width:768px){body{padding:.8rem}h1{font-size:1.3rem}table{display:block;overflow-x:auto}}
+</style></head><body></body></html>

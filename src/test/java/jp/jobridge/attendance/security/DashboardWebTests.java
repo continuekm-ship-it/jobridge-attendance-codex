@@ -41,6 +41,17 @@ class DashboardWebTests {
     @Test void noPostDashboard()throws Exception{mvc.perform(post("/dashboard").session(session()).with(csrf())).andExpect(status().isForbidden());}
     @Test void queryMissingDeniedContract()throws Exception{assertFalse(new AttendanceQueryService(null,sessions,clock).available());}
     @Test void t53NoRawModels()throws Exception{mvc.perform(get("/dashboard/data").param("date",DAY.toString()).session(session())).andExpect(status().isOk()).andExpect(jsonPath("$.cards[0].value").value("2")).andExpect(jsonPath("$.rows").isEmpty()).andExpect(jsonPath("$.passwordHash").doesNotExist());}
+    @Test void rostersMatchCards()throws Exception{repo.rows.put(1L,repo.row(1,1,DAY,false));var r=mvc.perform(get("/dashboard").session(session())).andExpect(status().isOk()).andReturn();
+        @SuppressWarnings("unchecked") var rosters=(java.util.List<jp.jobridge.attendance.dto.DashboardRosterView>)r.getModelAndView().getModel().get("rosters");
+        assertEquals(3,rosters.size());assertTrue(rosters.stream().allMatch(x->x.ok()));
+        assertEquals("1",rosters.get(0).total());assertEquals("0",rosters.get(1).total());assertEquals("1",rosters.get(2).total());
+        assertEquals(1,rosters.get(0).items().size());assertFalse(rosters.get(0).more());
+        var h=html(r);assertTrue(h.contains("名簿"));assertTrue(h.contains("出席（通所・在宅）"));assertTrue(h.contains("欠席"));assertTrue(h.contains("未確認（未連絡）"));assertTrue(h.contains("id=\"roster-stale\""));}
+    @Test void rostersAreEmptyWhenNobody()throws Exception{repo.users.clear();var r=mvc.perform(get("/dashboard").session(session())).andExpect(status().isOk()).andReturn();assertTrue(html(r).contains("該当する人は、いません。"));}
+    @Test void rowDisplayHelpers(){var noPlan=new PollingResponse.Row("1","A","2026-12-21","通所","通所中","未設定 ～ 未設定","11:00 ～ 未登録","判定不能（予定なし）","判定不能（予定なし・実績未確定）","未確定","","詳細","/x");
+        assertEquals("予定なし（判定なし）",noPlan.lateEarly());assertEquals("s-in",noPlan.badge());
+        var plan=new PollingResponse.Row("1","A","2026-12-21","通所","退所済み","09:00 ～ 17:00","09:05 ～ 17:00","5分","なし","420分","","詳細","/x");
+        assertEquals("遅刻：5分\n早退：なし",plan.lateEarly());assertEquals("s-done",plan.badge());}
     @Test void t60CardLabels()throws Exception{var r=mvc.perform(get("/dashboard").session(session())).andReturn();assertTrue(html(r).contains("過去日終了未登録"));assertTrue(html(r).contains("最終正常取得"));assertTrue(html(r).contains("aria-live"));}
 }
 

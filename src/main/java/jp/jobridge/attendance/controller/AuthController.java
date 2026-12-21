@@ -57,7 +57,7 @@ public final class AuthController {
             context.setAuthentication(authentication);
             SecurityContextHolder.setContext(context);
             contexts.saveContext(context, request, response);
-            return redirect(request, response, principal.mustChangePassword() ? "/password" : "/session/status");
+            return redirect(request, response, principal.mustChangePassword() ? "/password" : "/dashboard");
         } catch (StaffAuthenticationProvider.Failed failure) {
             return error(response, model, failure.status(), "auth/login");
         }

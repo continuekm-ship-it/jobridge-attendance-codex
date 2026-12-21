@@ -15,7 +15,14 @@ public record PollingResponse(String date,String asOf,boolean warning,boolean ca
     private static final ZoneId JST=ZoneId.of("Asia/Tokyo");
     private static final DateTimeFormatter MIN=DateTimeFormatter.ofPattern("HH:mm").withZone(JST), STAMP=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withZone(JST);
     public record Row(String userId,String name,String date,String type,String state,String plan,String actual,
-                      String late,String early,String usage,String review,String action,String href) {}
+                      String late,String early,String usage,String review,String action,String href) {
+        /** Display helpers only (not part of the JSON; the polling script mirrors them). */
+        public String badge(){return switch(state){case "通所中","在宅利用中"->"s-in";case "退所済み","在宅利用終了"->"s-done";case "未確認"->"s-wait";case "終了未登録","履歴確認"->"s-bad";case "欠席"->"s-abs";default->"";};}
+        public String lateEarly(){
+            if(late.startsWith("判定不能（予定なし")&&early.startsWith("判定不能（予定なし"))return "予定なし（判定なし）";
+            return "遅刻："+late+"\n早退："+early;
+        }
+    }
     public record Card(String label,String value,String href) {}
     public PollingResponse { rows=List.copyOf(rows); cards=List.copyOf(cards); }
     public static PollingResponse attendance(AttendanceSearchPage p,SessionStatus s,boolean details,boolean register,String ctx){

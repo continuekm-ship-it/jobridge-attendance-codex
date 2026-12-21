@@ -22,6 +22,7 @@ final class LocalIntegrationConfiguration {
     }
     @Bean TerminalJdbcRepository localTerminalRepository(ValidatingDataSource source, Clock clock) { return new TerminalJdbcRepository(source, clock); }
     @Bean QrCredentialJdbcRepository localQrCredentialRepository(ValidatingDataSource source, Clock clock) { return new QrCredentialJdbcRepository(source, clock); }
+    @Bean jp.jobridge.attendance.service.QrCredentialIssuer localQrCredentialIssuer(ValidatingDataSource source, Clock clock, QrCredentialJdbcRepository repository) { return new QrCredentialIssuerJdbc(source, clock, repository); }
     @Bean QrServerGuardTrust localQrGuardTrust(LocalIntegrationFacts facts) { return new QrServerGuardTrust(facts.key(), facts.safety(), facts.reconcileAdmin()); }
     @Bean QrGuardJdbcRepository localQrGuardRepository(ValidatingDataSource source, Clock clock, QrServerGuardTrust trust) { return new QrGuardJdbcRepository(source, clock, trust); }
     @Bean QrGuardService localQrGuardService(QrGuardJdbcRepository repository) { return new QrGuardService(repository); }

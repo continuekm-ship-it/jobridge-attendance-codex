@@ -31,7 +31,19 @@ public final class DashboardController {
         if(d.status()!=Status.READY){if(d.status()==Status.DENIED)SessionValidationFilter.close(r,sessions);p.setStatus(http(d.status()));m.addAttribute("errorCode",d.status().name());return "dashboard/index";}
         var session=sessions.validate(h,a,false);
         if(session==null){SessionValidationFilter.close(r,sessions);p.setStatus(401);m.addAttribute("errorCode","DENIED");return "dashboard/index";}
-        m.addAttribute("data",PollingResponse.dashboard(d,session,r.getContextPath()));return "dashboard/index";
+        m.addAttribute("data",PollingResponse.dashboard(d,session,r.getContextPath()));
+        m.addAttribute("rosters",rosters(h,a,d.referenceDate(),r.getContextPath()));return "dashboard/index";
+    }
+    /** Page-load only. Uses the same filters as the count cards, so the lists match the numbers. A roster failure never blanks the counts. */
+    private java.util.List<DashboardRosterView> rosters(SessionService.Handle h,StaffPrincipal a,LocalDate date,String ctx){
+        String base=ctx+"/attendance?date="+date;
+        return java.util.List.of(
+            DashboardRosterView.of("出席（通所・在宅）","通所と在宅の人です。",base,java.util.List.of(day(h,a,date,AttendanceType.ONSITE,null),day(h,a,date,AttendanceType.REMOTE,null))),
+            DashboardRosterView.of("欠席","欠席として登録された人です。",base+"&type=ABSENT",java.util.List.of(day(h,a,date,AttendanceType.ABSENT,null))),
+            DashboardRosterView.of("未確認（未連絡）","予定があるのに、出席も欠席も記録がない人です。",base+"&state=UNCONFIRMED",java.util.List.of(day(h,a,date,null,AttendanceState.UNCONFIRMED))));
+    }
+    private AttendanceSearchPage day(SessionService.Handle h,StaffPrincipal a,LocalDate date,AttendanceType type,AttendanceState state){
+        return query.search(h,a,AttendanceQueryCondition.normal(new AttendanceSearchCriteria(date,date,null,null),null,type,state,MetricFilter.ANY,MetricFilter.ANY,1));
     }
     @GetMapping("/dashboard/data") ResponseEntity<PollingResponse> refresh(HttpServletRequest r){
         LocalDate date;try{exact(r,Set.of("date"));date=parseDate(r.getParameter("date"));}catch(RuntimeException e){return failure(Status.INPUT_INVALID);}

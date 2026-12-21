@@ -1,7 +1,7 @@
 # QR-IMPL23 launcher of the local integration entry (after separate approval). Run in the repo root in PowerShell 5.1 (non-admin), AFTER ".\mvnw.cmd -B test" has produced target\surefire-reports.
 # Starts the real application on 127.0.0.1:8080 over the dedicated local-integration schema. Stop it ONLY by typing STOP at the COMMAND> prompt (no Ctrl+C, no closing the window).
 # Passwords are typed into hidden prompts of the Java program only. The source gate stays closed in the repository: a temporary copy with the gate opened is compiled and run from %TEMP%, then removed.
-param([ValidateSet('home','school')][string]$Environment = 'home')   # QR-IMPL27: school = the school PC's XAMPP MariaDB (127.0.0.1:3306)
+param([ValidateSet('home','school','school-isolated')][string]$Environment = 'home')   # QR-IMPL27: school = the school PC's XAMPP MariaDB (127.0.0.1:3306); QR-IMPL30: school-isolated = the dedicated instance (127.0.0.1:3307, C:\dev\codex\mariadb-school)
 $ErrorActionPreference = 'Stop'
 $xml = Get-ChildItem target\surefire-reports\TEST-*.xml | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $xml) { throw 'Run .\mvnw.cmd -B test first.' }

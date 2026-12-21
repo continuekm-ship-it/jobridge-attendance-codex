@@ -109,6 +109,15 @@ public class SecurityConfig {
         return (authentication, context) -> service.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
     }
 
+    /** PORTFOLIO DEMO: QR issue / reissue in the browser needs the same permission as user management AND a registered issuer (absent in normal start-up, so denied). */
+    private static AuthorizationManager<RequestAuthorizationContext> qrIssueAccess(UserService service, ObjectProvider<jp.jobridge.attendance.service.QrCredentialIssuer> issuer) {
+        var policy = new PermissionAuthorizationManager(Permission.MANAGE_USERS);
+        return (authentication, context) -> {
+            var qr = issuer.getIfAvailable();
+            return service.available() && qr != null && qr.available() ? policy.authorize(authentication, context) : new AuthorizationDecision(false);
+        };
+    }
+
     // No concrete ScheduleRepository or DB connection is registered here.
     @Bean ScheduleService scheduleService(ObjectProvider<ScheduleRepository> repository, SessionService sessions, Clock clock) {
         return new ScheduleService(repository.getIfAvailable(), sessions, clock);
@@ -190,7 +199,7 @@ public class SecurityConfig {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @Bean SecurityFilterChain staffSecurity(HttpSecurity http, StaffAuthenticationProvider provider,
             SessionService sessions, HttpSessionSecurityContextRepository contexts,
-            HttpSessionCsrfTokenRepository csrfTokens, StaffManagementService management, UserService users, ScheduleService schedules, AttendanceService attendance, AttendanceQueryService query, ReportQueryService report, OperationsService operations) {
+            HttpSessionCsrfTokenRepository csrfTokens, StaffManagementService management, UserService users, ScheduleService schedules, AttendanceService attendance, AttendanceQueryService query, ReportQueryService report, OperationsService operations, ObjectProvider<jp.jobridge.attendance.service.QrCredentialIssuer> qrIssuer) {
         http.authenticationProvider(provider)
                 .securityContext(config -> config.securityContextRepository(contexts).requireExplicitSave(true))
                 .csrf(config -> config.csrfTokenRepository(csrfTokens))
@@ -227,6 +236,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/admin/staff/reset-password").access(staffManagementAccess(management, Permission.RESET_STAFF_PASSWORD))
                         .requestMatchers(HttpMethod.GET, "/users", "/users/new", "/users/{id:[0-9]+}", "/users/{id:[0-9]+}/edit").access(userManagementAccess(users))
                         .requestMatchers(HttpMethod.POST, "/users", "/users/{id:[0-9]+}").access(userManagementAccess(users))
+                        .requestMatchers(HttpMethod.GET, "/users/{id:[0-9]+}/qr").access(qrIssueAccess(users, qrIssuer))
+                        .requestMatchers(HttpMethod.POST, "/users/{id:[0-9]+}/qr").access(qrIssueAccess(users, qrIssuer))
                         .requestMatchers(HttpMethod.GET, "/schedules", "/schedules/daily").access(scheduleManagementAccess(schedules))
                         .requestMatchers(HttpMethod.POST, "/schedules", "/schedules/{id:[0-9]+}", "/schedules/daily", "/schedules/daily/{id:[0-9]+}").access(scheduleManagementAccess(schedules))
                         .requestMatchers(HttpMethod.GET, "/dashboard", "/dashboard/data", "/attendance", "/attendance/data").access(queryAccess(query))

@@ -20,6 +20,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 public final class LocalIntegrationEntry {
     private static final String[] ARGUMENTS = {"--local-integration", "--environment=home", "--target=local_it"};
     private static final String[] SCHOOL_ARGUMENTS = {"--local-integration", "--environment=school", "--target=local_it"};
+    private static final String[] SCHOOL_ISOLATED_ARGUMENTS = {"--local-integration", "--environment=school-isolated", "--target=local_it"};
     static final String APPROVAL = LocalIntegrationTarget.HOME_PROFILE.approval();
     static final String HOST_PROOF = "VERIFIED RECOVERY STATE NORMAL AND NO OTHER WRITER";
     static final String WORKER_PROOF = "NO OTHER WORKER HANDLES THIS TERMINAL";
@@ -49,7 +50,8 @@ public final class LocalIntegrationEntry {
 
     static Result run(String[] args, Host host, Supplier<Driver> driver, Consumer<String> evidence, Launcher launcher) {
         LocalIntegrationTarget.Profile profile = Arrays.equals(ARGUMENTS, args) ? LocalIntegrationTarget.HOME_PROFILE
-                : Arrays.equals(SCHOOL_ARGUMENTS, args) ? LocalIntegrationTarget.SCHOOL_PROFILE : null;
+                : Arrays.equals(SCHOOL_ARGUMENTS, args) ? LocalIntegrationTarget.SCHOOL_PROFILE
+                : Arrays.equals(SCHOOL_ISOLATED_ARGUMENTS, args) ? LocalIntegrationTarget.SCHOOL_ISOLATED_PROFILE : null;
         if (profile == null) return Result.ARGUMENTS;
         if (!executionApproved()) return Result.GATE_CLOSED;
         return runApproved(host, () -> DatabaseConnectionFactory.prepareLocalIntegrationPool(passwordHolder(host), driver.get(), profile), evidence, launcher, Clock.systemUTC(), profile);

@@ -19,6 +19,8 @@ public final class LocalItProvisionRunner {
     static final String URL = LocalIntegrationTarget.HOME_PROFILE.url();
     static final String SCHOOL_URL = LocalIntegrationTarget.SCHOOL_PROFILE.url();
     static final String SCHOOL_FLAG = "--environment=school";
+    /** QR-IMPL30: the dedicated instance on the school PC (127.0.0.1:3307, own data directory). The URL equals the home URL; version and data directory are verified after connecting. */
+    static final String ISOLATED_FLAG = "--environment=school-isolated";
     static final String ADMIN = "jobridge_local_it_admin";
     static final List<String> MIGRATIONS = List.of("V001__create_master_tables.sql", "V002__create_schedule_tables.sql", "V003__create_attendance_tables.sql",
             "V004__create_qr_tables.sql", "V005__create_operation_tables.sql", "V006__create_qr_terminal_guard.sql");
@@ -46,8 +48,8 @@ public final class LocalItProvisionRunner {
 
     static Result run(String[] args, Terminal t, String url, boolean approved, Consumer<String> ev) {
         if (args == null || args.length < 1 || args.length > 2 || !(args[0].equals("--local-it-provision") || args[0].equals("--local-it-seed"))) return Result.ARGUMENTS;
-        if (args.length == 2 && !SCHOOL_FLAG.equals(args[1])) return Result.ARGUMENTS;
-        boolean school = args.length == 2, seed = args[0].equals("--local-it-seed");
+        if (args.length == 2 && !SCHOOL_FLAG.equals(args[1]) && !ISOLATED_FLAG.equals(args[1])) return Result.ARGUMENTS;
+        boolean school = args.length == 2 && SCHOOL_FLAG.equals(args[1]), isolated = args.length == 2 && ISOLATED_FLAG.equals(args[1]), seed = args[0].equals("--local-it-seed");
         if (!approved) return Result.GATE_CLOSED;
         if (t == null) return Result.CONSOLE_REQUIRED;
         char[] admin = null;
@@ -58,6 +60,7 @@ public final class LocalItProvisionRunner {
             try (Connection a = DriverManager.getConnection(url, ADMIN, new String(admin))) {
                 a.setAutoCommit(true);
                 ev.accept("PHASE=CONNECT PASS user=" + ADMIN);
+                if (isolated && !isolatedServer(a)) { ev.accept("STOP server is not the dedicated school instance"); return Result.TARGET; }
                 return seed ? seed(a, t, ev) : provision(a, t, ev);
             }
         } catch (Exception | AssertionError e) {
@@ -91,6 +94,14 @@ public final class LocalItProvisionRunner {
         StaffRealDbRunner.applyScript(a, Files.readAllBytes(SEED));
         ev.accept("SEED_AFTER settings=" + count(a, "SELECT COUNT(*) FROM settings"));
         return Result.PASS;
+    }
+
+    /** Exact version and data directory of the dedicated instance (never the shared school server, never the home server). */
+    private static boolean isolatedServer(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT VERSION(), @@port, @@datadir")) {
+            return r.next() && DatabaseEnvironment.SCHOOL_VERSION.equals(r.getString(1)) && "3307".equals(r.getString(2))
+                    && LocalIntegrationTarget.SCHOOL_ISOLATED_DATA_DIRECTORY.equals(r.getString(3)) && !r.next();
+        }
     }
 
     private static long count(Connection c, String sql) throws SQLException {
