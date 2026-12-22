@@ -5,14 +5,12 @@
 <p>利用者ID：<span th:text="${user.id()}"></span>　氏名：<span th:text="${user.name()}"></span>　状態：<span th:text="${user.status()}"></span></p>
 <p><a th:href="@{/users/{id}(id=${user.id()})}">利用者詳細</a>　<a th:href="@{/schedules(userId=${user.id()})}">基本予定</a>　<a th:href="@{/schedules/daily(userId=${user.id()})}">日別予定</a></p>
 <h2>対象日の適用予定</h2><p>対象日：<span th:text="${dailyView.date()}"></span>　適用元：<span th:text="${dailyView.resolved().source()}"></span>　開始：<span th:text="${dailyView.resolved().startTime()}"></span>　終了：<span th:text="${dailyView.resolved().endTime()}"></span></p>
-<h2>指定年月の日別予定</h2><form method="get" th:action="@{/schedules/daily}"><input type="hidden" name="userId" th:value="${user.id()}"><label>年月 <input type="month" name="month" required th:value="${month}"></label><button type="submit">表示</button></form>
+<h2>指定年月の日別予定</h2><form method="get" data-auto-form th:action="@{/schedules/daily}"><input type="hidden" name="userId" th:value="${user.id()}"><label>年月 <input type="month" name="month" required data-auto th:value="${month}"></label><noscript><button type="submit">表示</button></noscript></form>
 <table><thead><tr><th>対象日</th><th>開始</th><th>終了</th><th>version</th><th>操作</th></tr></thead><tbody><tr th:each="row : ${dailyView.rows()}"><td th:text="${row.scheduleDate()}"></td><td th:text="${row.startTime()}"></td><td th:text="${row.endTime()}"></td><td th:text="${row.version()}"></td><td><a th:href="@{/schedules/daily#edit(userId=${user.id()},date=${row.scheduleDate()},editId=${row.id()})}">詳細／編集</a></td></tr></tbody></table>
-<h2>対象日・登録／編集</h2>
-<div class="sched-edit"><style>.sched-edit{display:flex;gap:2.5rem;align-items:flex-start;flex-wrap:wrap}.sched-edit>section{flex:1;min-width:20rem;border-left:3px solid #124a83;padding-left:1.5rem}.sched-edit .hint{font-size:.9em;color:#4a5a6b}</style><div><form method="get" th:action="@{${listPath}}"><input type="hidden" name="userId" th:value="${user.id()}"><label>対象日 <input type="date" name="date" required th:value="${command.date()}"></label><button type="submit">日付を選択</button></form><p class="hint">日付を変えたら「日付を選択」を押してください。</p>
+<h2>日別予定を編集する</h2>
+<div class="sched-edit"><style>.sched-edit{display:flex;gap:2.5rem;align-items:flex-start;flex-wrap:wrap}.sched-edit>section{flex:1;min-width:20rem;border-left:3px solid #124a83;padding-left:1.5rem}.sched-edit .hint{font-size:.9em;color:#4a5a6b}</style><div><form method="get" data-auto-form th:action="@{${listPath}}"><input type="hidden" name="userId" th:value="${user.id()}"><label>対象日 <input type="date" name="date" required data-auto th:value="${command.date()}"></label><noscript><button type="submit">日付を選択</button></noscript></form><p class="hint">日付を選ぶと、その日の予定が表示されます。</p>
 <p th:if="${!editable}">対象日は閲覧のみです。</p>
 </div><section id="edit" th:if="${editable}">
-<p th:text="${command.targetId()==0?'操作：新規登録':'操作：既存予定の編集'}"></p>
-<p>編集する対象日：<strong th:text="${command.date()}"></strong></p>
 <form th:if="${copyAllowed}" method="get" th:action="@{${listPath}}"><input type="hidden" name="userId" th:value="${user.id()}"><input type="hidden" name="date" th:value="${command.date()}"><input type="hidden" name="editId" th:if="${command.targetId()!=0}" th:value="${command.targetId()}"><button type="submit" name="copy" value="1">基本予定の時刻をコピー</button></form>
 <p th:if="${command.copyMode().name()!='NONE'}">コピー元：<span th:text="${copyLabel}"></span>。保存前にコピー元を再確認します。時刻を手入力する場合は日付選択または一覧の編集リンクからコピーを解除してください。</p>
 <form method="post" th:action="@{${actionPath}}">
@@ -20,4 +18,4 @@
 <p><label>開始 <input type="time" name="start" step="60" th:value="${startText}" th:readonly="${command.copyMode().name()!='NONE'}"></label>　<label>終了 <input type="time" name="end" step="60" th:value="${endText}" th:readonly="${command.copyMode().name()!='NONE'}"></label></p>
 <p>空欄は未設定です。既存勤怠は変更しません。</p><button type="submit" name="step" value="PREPARE">入力内容を確認</button></form></section></div>
 <form method="post" th:action="@{/logout}"><button type="submit">ログアウト</button></form>
-</body></html>
+<script th:src="@{/js/auto-submit.js}"></script></body></html>
