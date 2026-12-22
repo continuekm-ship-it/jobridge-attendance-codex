@@ -36,7 +36,7 @@ class AttendanceListViewTests {
         assertTrue(h.contains("href=\"/users\""));assertTrue(h.contains("href=\"/admin/staff\""));}
     @Test void commonMenuIsOnTheDashboardToo()throws Exception{var h=html(mvc.perform(get("/dashboard").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("class=\"staff-nav\""));assertTrue(h.contains("href=\"/attendance\""));}
     @Test void absentChoiceClearsActualsViaScript()throws Exception{var h=html(mvc.perform(get("/attendance/new").param("userId","1").param("date","2026-12-22").session(session())).andReturn());
-        if(h.contains("name=\"startMode\""))assertTrue(h.contains("/js/attendance-form.js"));}
+        if(h.contains("name=\"startMode\""))assertTrue(h.contains("function mode(v,iv,im)"));}
     @Test void listTitleShowsWhichSearchLedHere()throws Exception{
         var h=html(mvc.perform(get("/attendance").param("type","ONSITE").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("勤怠一覧")&&h.contains("－　通所"));
         h=html(mvc.perform(get("/attendance").param("late","YES").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("－　遅刻"));
@@ -45,4 +45,9 @@ class AttendanceListViewTests {
         assertFalse(h.contains("<nav><a"),"main menu only");assertFalse(h.contains("対象者"));}
     @Test void newRegistrationUsesTimePickersAndJapaneseStatus()throws Exception{var h=html(mvc.perform(get("/attendance/new").param("date","2026-12-22").session(session())).andReturn());
         assertFalse(h.contains("ACTIVE"));}
+    @Test void templatesLoadOnlyTheAuthorizedScript()throws Exception{
+        try(var w=java.nio.file.Files.walk(java.nio.file.Path.of("src/main/resources/templates"))){
+            for(var f:(Iterable<java.nio.file.Path>)w.filter(x->x.toString().endsWith(".html"))::iterator){
+                var m=java.util.regex.Pattern.compile("@\\{/js/([^}]*)\\}").matcher(java.nio.file.Files.readString(f));
+                while(m.find())assertEquals("attendance-polling.js",m.group(1),"SecurityConfig denies other static scripts: "+f);}}}
 }

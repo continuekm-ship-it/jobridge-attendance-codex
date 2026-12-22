@@ -18,4 +18,6 @@
 <p><label>開始 <input type="time" name="start" step="60" th:value="${startText}" th:readonly="${command.copyMode().name()!='NONE'}"></label>　<label>終了 <input type="time" name="end" step="60" th:value="${endText}" th:readonly="${command.copyMode().name()!='NONE'}"></label></p>
 <p>空欄は未設定です。既存勤怠は変更しません。</p><button type="submit" name="step" value="PREPARE">入力内容を確認</button></form></section></div>
 <form method="post" th:action="@{/logout}"><button type="submit">ログアウト</button></form>
-<script th:src="@{/js/auto-submit.js}"></script></body></html>
+<script type="text/javascript" th:inline="none">(function(){document.querySelectorAll('form[data-auto-form]').forEach(function(f){var timer=null;
+f.querySelectorAll('input[data-auto]').forEach(function(i){var first=i.value;
+i.addEventListener('change',function(){clearTimeout(timer);timer=setTimeout(function(){var y=parseInt((i.value||'').slice(0,4),10);if(!i.value||isNaN(y)||y<2000||i.value===first)return;if(f.requestSubmit)f.requestSubmit();else f.submit();},600);});});});})();</script></body></html>
