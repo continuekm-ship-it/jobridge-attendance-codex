@@ -14,13 +14,13 @@ th{background:#edf2f6}tfoot th,tfoot td{background:#edf2f6;font-weight:bold}a{co
 </style>
 <script defer th:src="@{/js/attendance-polling.js}"></script>
 </head>
-<body>
+<body><th:block th:replace="~{fragments/nav :: nav}"></th:block>
 <h1 th:text="${individual ? '個人別日別集計' : '月次・期間集計'}">集計</h1>
 <section th:if="${errorCode != null}" role="alert">情報取得失敗：<span th:text="${errorCode}"></span>
 <p><a th:href="@{/reports/monthly}">月次集計へ</a>　<a th:href="@{/dashboard}">ダッシュボード</a>　<a th:href="@{/login}">ログイン</a></p></section>
 <section th:if="${data != null}" id="poll-root" th:attr="data-kind='report',data-date=${data.referenceDate()},data-enabled=false,data-session=@{/session/status},data-login=@{/login}">
 <div id="private-content">
-<nav><a th:href="@{/dashboard}">ダッシュボード</a>　<a th:href="@{/attendance}">勤怠一覧</a>　<a th:href="@{/reports/monthly(startDate=${data.from()},endDate=${data.to()})}">施設全体の集計</a></nav>
+<nav><a th:href="@{/reports/monthly(startDate=${data.from()},endDate=${data.to()})}">施設全体の集計</a></nav>
 <form id="logout-form" method="post" th:action="@{/logout}"><button type="submit">ログアウト</button></form>
 <form method="get" th:action="${individual} ? @{/reports/daily} : @{/reports/monthly}">
 <fieldset><legend>月を指定</legend>

@@ -2,7 +2,7 @@
 <html lang="ja" xmlns:th="http://www.thymeleaf.org">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR発行結果</title><th:block th:replace="~{fragments/theme :: theme}"></th:block>
 <style>.qrbox{text-align:center;background:#fff;border:1px solid var(--line);border-radius:8px;padding:1rem;max-width:26rem}.qrbox img{width:300px;height:300px;image-rendering:pixelated}.token{font-family:ui-monospace,Consolas,monospace;word-break:break-all;background:var(--head);padding:.5rem;border-radius:4px;user-select:all}@media print{h1,nav,.noprint{display:none}body{background:#fff}}</style></head>
-<body>
+<body><th:block th:replace="~{fragments/nav :: nav}"></th:block>
 <h1>QR発行結果</h1>
 <p role="status"><strong th:text="${reissued ? 'QRを再発行しました(以前のQRは無効です)。' : 'QRを発行しました。'}"></strong></p>
 <p>利用者：<strong th:text="${userName}"></strong>（ID <span th:text="${userId}"></span>）</p>

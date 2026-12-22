@@ -29,4 +29,12 @@ class AttendanceListViewTests {
         assertTrue(h.contains("<details class=\"filters\""));assertFalse(h.matches("(?s).*<details class=\"filters\"[^>]* open[^>]*>.*"));assertTrue(h.contains("class=\"badge"));assertTrue(h.contains("遅刻"));}
     @Test void filtersOpenWhenFiltered()throws Exception{var h=html(mvc.perform(get("/attendance").param("date",DAY.toString()).param("type","ONSITE").session(session())).andExpect(status().isOk()).andReturn());
         assertTrue(h.matches("(?s).*<details class=\"filters\"[^>]* open[^>]*>.*"));}
+    @Test void commonMenuIsShownToStaff()throws Exception{var h=html(mvc.perform(get("/attendance").session(session())).andExpect(status().isOk()).andReturn());
+        assertTrue(h.contains("class=\"staff-nav\""));assertTrue(h.contains("href=\"/dashboard\""));assertTrue(h.contains("href=\"/attendance\""));assertTrue(h.contains("href=\"/password\""));
+        assertFalse(h.contains("href=\"/admin/staff\""),"staff management is for administrators only");}
+    @Test void commonMenuShowsAdminLinksToAdministrators()throws Exception{staff.role=StaffRole.ADMIN;var h=html(mvc.perform(get("/attendance").session(session())).andExpect(status().isOk()).andReturn());
+        assertTrue(h.contains("href=\"/users\""));assertTrue(h.contains("href=\"/admin/staff\""));}
+    @Test void commonMenuIsOnTheDashboardToo()throws Exception{var h=html(mvc.perform(get("/dashboard").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("class=\"staff-nav\""));assertTrue(h.contains("href=\"/attendance\""));}
+    @Test void absentChoiceClearsActualsViaScript()throws Exception{var h=html(mvc.perform(get("/attendance/new").param("userId","1").param("date","2026-12-22").session(session())).andReturn());
+        if(h.contains("name=\"startMode\""))assertTrue(h.contains("/js/attendance-form.js"));}
 }

@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<body>
+<th:block th:fragment="nav" th:if="${nav != null and nav.show()}"><style>.staff-nav{display:flex;flex-wrap:wrap;gap:.3rem;padding:.5rem .7rem;margin:0 0 1rem;background:#124a83;border-radius:.4rem}.staff-nav a{color:#fff;text-decoration:none;padding:.35rem .8rem;border-radius:.3rem}.staff-nav a:hover,.staff-nav a:focus{background:#0c3560;outline:2px solid #fff}</style>
+<nav class="staff-nav" aria-label="メニュー"><a th:if="${nav.attendance()}" th:href="@{/dashboard}">ダッシュボード</a><a th:if="${nav.attendance()}" th:href="@{/attendance}">勤怠一覧</a><a th:if="${nav.users()}" th:href="@{/users}">利用者</a><a th:if="${nav.reports()}" th:href="@{/reports/monthly}">月次・期間集計</a><a th:if="${nav.operations()}" th:href="@{/backups}">バックアップ・運用</a><a th:if="${nav.staff()}" th:href="@{/admin/staff}">職員管理</a><a th:if="${nav.settings()}" th:href="@{/admin/settings}">設定</a><a th:if="${nav.logs()}" th:href="@{/admin/logs}">操作ログ</a><a th:href="@{/password}">パスワード変更</a></nav></th:block>
+</body>
+</html>
