@@ -49,7 +49,7 @@
                 const badgeClass={'通所中':'s-in','在宅利用中':'s-in','退所済み':'s-done','在宅利用終了':'s-done','未確認':'s-wait','終了未登録':'s-bad','履歴確認':'s-bad','欠席':'s-abs'}[r.state]||'';
                 cell(`${r.name}（ID ${r.userId}）`);cell(r.date,'nw');
                 const st=document.createElement('td');const bd=document.createElement('span');bd.className='badge'+(badgeClass?' '+badgeClass:'');bd.textContent=String(r.state);st.append(bd);
-                const small=text=>{const e=document.createElement('small');e.textContent=String(text);st.append(e);};small(r.type);if(r.review)small(r.review);tr.append(st);
+                const small=text=>{const e=document.createElement('small');e.textContent=String(text);st.append(e);};if(r.review)small(r.review);tr.append(st);
                 cell(r.plan);cell(r.actual,'nw');
                 const planless=String(r.late).startsWith('判定不能（予定なし')&&String(r.early).startsWith('判定不能（予定なし');
                 cell(planless?'予定なし（判定なし）':`遅刻：${r.late}\n早退：${r.early}`,'pre');cell(r.usage,'nw');

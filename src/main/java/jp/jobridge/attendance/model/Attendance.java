@@ -11,7 +11,13 @@ public record Attendance(long id, long userId, LocalDate attendanceDate, Attenda
         RegistrationMethod startMethod, RegistrationMethod endMethod, String note,
         Long createdByStaffId, Long updatedByStaffId, Long terminalId, boolean isDeleted,
         Long deletedAtEpochMs, Long deletedByStaffId, long version, long createdAtEpochMs, long updatedAtEpochMs) {
-    public enum Source { BASE, DAILY, CORRECTION, UNSET }
+    public enum Source {
+        BASE("基本予定"), DAILY("日別予定"), CORRECTION("編集"), UNSET("未設定");
+        private final String label;
+        Source(String label){this.label=label;}
+        /** Display text only. */
+        public String label(){return label;}
+    }
     public Attendance {
         if (id <= 0 || userId <= 0 || version <= 0 || scheduleSource == null
                 || updatedAtEpochMs < createdAtEpochMs || !positive(createdByStaffId)
