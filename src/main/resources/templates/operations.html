@@ -10,7 +10,7 @@ td,th{border:1px solid #b8c4ce;text-align:left;padding:.5rem;vertical-align:top}
 [hidden]{display:none!important}:focus-visible{outline:3px solid #124a83;outline-offset:2px}
 </style>
 <script th:if="${dataReady}" defer th:src="@{/js/attendance-polling.js}"></script>
-</head><body><th:block th:replace="~{fragments/nav :: nav}"></th:block>
+<th:block th:replace="~{fragments/theme :: theme}"></th:block></head><body><th:block th:replace="~{fragments/nav :: nav}"></th:block>
 <h1 th:text="${page == 'settings' ? 'システム設定' : (page == 'logs' ? '操作・認証ログ' : 'バックアップ・運用管理')}">運用管理</h1>
 <section th:if="${errorCode != null}" role="alert" class="warn">
 <p>処理を完了できませんでした：<strong th:text="${errorCode}"></strong></p>

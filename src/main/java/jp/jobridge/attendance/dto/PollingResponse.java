@@ -32,7 +32,7 @@ public record PollingResponse(String date,String asOf,boolean warning,boolean ca
     }
     public static PollingResponse dashboard(DashboardSnapshot d,SessionStatus s,String ctx){
         Counts c=d.counts();String date=d.referenceDate().toString(),base=ctx+"/attendance?date="+date;
-        List<Card> cards=List.of(card("対象者",c.target(),base),card("通所",c.onsite(),base+"&type=ONSITE"),
+        List<Card> cards=List.of(card("在籍中",c.target(),base),card("通所",c.onsite(),base+"&type=ONSITE"),
             card("在宅",c.remote(),base+"&type=REMOTE"),card("欠席",c.absent(),base+"&type=ABSENT"),
             card("未確認",c.unconfirmed(),base+"&state=UNCONFIRMED"),card("遅刻",c.late(),base+"&late=YES"),
             card("早退",c.early(),base+"&early=YES"),card("遅刻判定不能",c.lateUndeterminable(),base+"&late=UNDETERMINABLE"),

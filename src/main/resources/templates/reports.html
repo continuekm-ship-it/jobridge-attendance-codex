@@ -13,7 +13,7 @@ th{background:#edf2f6}tfoot th,tfoot td{background:#edf2f6;font-weight:bold}a{co
 [hidden]{display:none!important}:focus-visible{outline:3px solid #124a83;outline-offset:2px}
 </style>
 <script defer th:src="@{/js/attendance-polling.js}"></script>
-</head>
+<th:block th:replace="~{fragments/theme :: theme}"></th:block></head>
 <body><th:block th:replace="~{fragments/nav :: nav}"></th:block>
 <h1 th:text="${individual ? '個人別日別集計' : '月次・期間集計'}">集計</h1>
 <section th:if="${errorCode != null}" role="alert">情報取得失敗：<span th:text="${errorCode}"></span>

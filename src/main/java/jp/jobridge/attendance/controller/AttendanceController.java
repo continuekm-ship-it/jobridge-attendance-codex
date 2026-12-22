@@ -41,7 +41,7 @@ public final class AttendanceController {
         var session=sessions.validate(SessionValidationFilter.handle(r),a,false);
         if(session==null){SessionValidationFilter.close(r,sessions);return authError(p,m);}
         var view=PollingResponse.attendance(result,session,attendance.available(),attendance.available()&&users.available()&&AttendanceChangePolicy.allowed(a,Permission.REGISTER_ATTENDANCE),r.getContextPath());
-        m.addAttribute("data",view);m.addAttribute("condition",condition);m.addAttribute("date",condition.singleDay()?condition.criteria().startDate().toString():result.referenceDate().toString());
+        m.addAttribute("data",view);m.addAttribute("filterLabel",filterLabel(r));m.addAttribute("condition",condition);m.addAttribute("date",condition.singleDay()?condition.criteria().startDate().toString():result.referenceDate().toString());
         m.addAttribute("userId",condition.userId());m.addAttribute("canRestore",attendance.available()&&AttendanceChangePolicy.allowed(a,Permission.RESTORE_ATTENDANCE));
         m.addAttribute("canRegister",view.canRegister());pages(m,result.total(),result.page());
         m.addAttribute("pollToday",condition.singleDay()&&condition.criteria().startDate().equals(result.referenceDate()));
@@ -170,7 +170,7 @@ public final class AttendanceController {
     private static String contact(String s){return s==null?"未確認／未設定":s.equals("CONTACTED")?"連絡あり":s.equals("NOT_CONTACTED")?"連絡なし":"不正な連絡状況";}
     private static String state(AttendanceState s){return switch(s){case UNCONFIRMED->"未確認";case ONSITE_IN_PROGRESS->"通所中";case ONSITE_FINISHED->"退所済み";case REMOTE_IN_PROGRESS->"在宅利用中";case REMOTE_FINISHED->"在宅利用終了";case END_MISSING->"終了未登録";case ABSENT->"欠席";case DELETED->"削除済み";};}
     private static String metric(AttendanceMetrics.Metric m,boolean seconds){return switch(m.status()){case DETERMINED->seconds?m.value()/60+"分（"+m.value()+"秒）":m.value()+"分";case UNDETERMINABLE->m.missingActual()?"判定不能（予定なし・実績未確定）":"判定不能（予定なし）";case UNCONFIRMED->"未確定";case NOT_APPLICABLE->"対象外";};}
-    private static String operation(Operation o){return switch(o){case CREATE->"新規登録";case CORRECT->"訂正";case DELETE->"論理削除";case RESTORE->"復元";};}
+    private static String operation(Operation o){return switch(o){case CREATE->"新規登録";case CORRECT->"編集";case DELETE->"論理削除";case RESTORE->"復元";};}
     private static String warning(Warning w){return switch(w){case SAME_TIME->"開始と終了が同じ時刻です。";case HISTORY_UNKNOWN->"対象日の在籍履歴が不明です。";case NON_ACTIVE->"対象日は非在籍です。";case OUTSIDE_ENROLLMENT->"在籍期間外です。";case DELETED_EXISTS->"削除済み勤怠があります。";case CORRECTION->"訂正内容を確認してください。";case DELETE->"論理削除します。実績・予定は保持されます。";case RESTORE->"復元対象と同日有効勤怠の有無を確認してください。";case PAST_SCHEDULE_LIMIT->"過去の予定を完全に復元できるとは限りません。";};}
     private StaffPrincipal active(HttpServletRequest r){var auth=SecurityContextHolder.getContext().getAuthentication();StaffPrincipal a=auth!=null&&auth.isAuthenticated()&&auth.getPrincipal() instanceof StaffPrincipal x?x:null;if(a==null||sessions.validate(SessionValidationFilter.handle(r),a,true)==null){SessionValidationFilter.close(r,sessions);return null;}return a;}
     private String resultError(HttpServletRequest r,HttpServletResponse p,Model m,Status s){if(s==Status.COMMIT_UNKNOWN||s==Status.COMMITTED_UNSAFE||s==Status.CLOCK_INVALID||s==Status.DENIED){SessionValidationFilter.close(r,sessions);m.asMap().clear();}return error(p,m,s);}
@@ -183,6 +183,18 @@ public final class AttendanceController {
     private static String nullable(String s){return s.isEmpty()?null:s;}
     private static long positive(String s){if(s==null||!s.matches("[0-9]{1,19}"))throw invalid();long n=Long.parseLong(s);if(n<=0)throw invalid();return n;}
     private static Long optionalId(String s){return s==null||s.isEmpty()?null:positive(s);}
+    /** Shows which dashboard card / search produced the list (display only; params were already validated by DashboardController.condition). */
+    static String filterLabel(HttpServletRequest r){
+        if("INCOMPLETE".equals(r.getParameter("mode")))return "過去日終了未登録（全期間）";
+        var parts=new java.util.ArrayList<String>();
+        String t=r.getParameter("type"),st=r.getParameter("state"),l=r.getParameter("late"),e=r.getParameter("early");
+        if("ONSITE".equals(t))parts.add("通所");else if("REMOTE".equals(t))parts.add("在宅");else if("ABSENT".equals(t))parts.add("欠席");
+        if("UNCONFIRMED".equals(st))parts.add("未確認");
+        if("YES".equals(l))parts.add("遅刻");else if("UNDETERMINABLE".equals(l))parts.add("遅刻判定不能");
+        if("YES".equals(e))parts.add("早退");else if("UNDETERMINABLE".equals(e))parts.add("早退判定不能");else if("UNCONFIRMED".equals(e))parts.add("早退未確定");
+        if(parts.isEmpty()){return r.getParameter("userId")!=null||r.getParameter("q")!=null?null:"在籍中";}
+        return String.join("・",parts);
+    }
     private static long page(HttpServletRequest r){String s=r.getParameter("page");return s==null?1:positive(s);}
     private LocalDate requestDate(HttpServletRequest r){var today=LocalDate.ofInstant(clock.instant(),JST);var raw=r.getParameter("date");var d=raw==null?today:date(raw);if(d.isAfter(today))throw invalid();return d;}
     private static LocalDate date(String s){if(s==null||!s.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))throw invalid();var d=LocalDate.parse(s);if(d.getYear()<1000)throw invalid();return d;}

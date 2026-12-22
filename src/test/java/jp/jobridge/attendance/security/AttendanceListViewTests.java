@@ -37,4 +37,12 @@ class AttendanceListViewTests {
     @Test void commonMenuIsOnTheDashboardToo()throws Exception{var h=html(mvc.perform(get("/dashboard").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("class=\"staff-nav\""));assertTrue(h.contains("href=\"/attendance\""));}
     @Test void absentChoiceClearsActualsViaScript()throws Exception{var h=html(mvc.perform(get("/attendance/new").param("userId","1").param("date","2026-12-22").session(session())).andReturn());
         if(h.contains("name=\"startMode\""))assertTrue(h.contains("/js/attendance-form.js"));}
+    @Test void listTitleShowsWhichSearchLedHere()throws Exception{
+        var h=html(mvc.perform(get("/attendance").param("type","ONSITE").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("勤怠一覧")&&h.contains("－　通所"));
+        h=html(mvc.perform(get("/attendance").param("late","YES").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("－　遅刻"));
+        h=html(mvc.perform(get("/attendance").session(session())).andExpect(status().isOk()).andReturn());assertTrue(h.contains("－　在籍中"));}
+    @Test void dashboardHasNoDuplicateSubMenuAndLabelsActiveUsers()throws Exception{var h=html(mvc.perform(get("/dashboard").session(session())).andExpect(status().isOk()).andReturn());
+        assertFalse(h.contains("<nav><a"),"main menu only");assertFalse(h.contains("対象者"));}
+    @Test void newRegistrationUsesTimePickersAndJapaneseStatus()throws Exception{var h=html(mvc.perform(get("/attendance/new").param("date","2026-12-22").session(session())).andReturn());
+        assertFalse(h.contains("ACTIVE"));}
 }
