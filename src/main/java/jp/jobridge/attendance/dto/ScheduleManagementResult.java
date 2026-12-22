@@ -32,11 +32,13 @@ public final class ScheduleManagementResult {
         @Override public String toString(){return "BaseView["+status+"]";}
     }
     public record DailyView(Status status, User user, YearMonth month, LocalDate date,
-                            List<DailySchedule> rows, ResolvedSchedule resolved) {
-        public DailyView {rows=List.copyOf(rows);}
-        public static DailyView failure(Status s){return new DailyView(s,null,null,null,List.of(),null);}
+                            List<DailySchedule> rows, ResolvedSchedule resolved, List<WeekDay> week) {
+        public DailyView {rows=List.copyOf(rows);week=List.copyOf(week);}
+        public static DailyView failure(Status s){return new DailyView(s,null,null,null,List.of(),null,List.of());}
         @Override public String toString(){return "DailyView["+status+"]";}
     }
+    /** One row of the read-only weekly overview (display only; resolved by the same resolver as the daily screen). */
+    public record WeekDay(ResolvedSchedule resolved, String youbi, boolean weekend) {}
     public record CopyResult(Status status, Times times) {
         @Override public String toString(){return "ScheduleCopy["+status+"]";}
     }

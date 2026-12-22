@@ -128,8 +128,13 @@ public final class ScheduleService {
     }
     public DailyView getDailyView(SessionService.Handle h,StaffPrincipal a,long id,YearMonth month,LocalDate date){
         try{if(month==null||date==null||!dateValid(date)||!YearMonth.from(date).equals(month))return DailyView.failure(Status.INVALID_INPUT);
-            var r=readView(h,a,id);if(r.status()!=Status.READY)return DailyView.failure(r.status());var s=r.snapshot();return new DailyView(Status.READY,s.user(),month,date,s.dailies().stream().filter(d->YearMonth.from(d.scheduleDate()).equals(month)).sorted(Comparator.comparing(DailySchedule::scheduleDate)).toList(),resolver.resolve(id,date,s.bases(),s.dailies()));
+            var r=readView(h,a,id);if(r.status()!=Status.READY)return DailyView.failure(r.status());var s=r.snapshot();return new DailyView(Status.READY,s.user(),month,date,s.dailies().stream().filter(d->YearMonth.from(d.scheduleDate()).equals(month)).sorted(Comparator.comparing(DailySchedule::scheduleDate)).toList(),resolver.resolve(id,date,s.bases(),s.dailies()),week(id,date,s.bases(),s.dailies()));
         }catch(RuntimeException e){return DailyView.failure(Status.INTERNAL_ERROR);}
+    }
+    private java.util.List<WeekDay> week(long id,LocalDate date,List<BaseSchedule> bases,List<DailySchedule> dailies){
+        LocalDate monday=date.minusDays(date.getDayOfWeek().getValue()-1L);var out=new java.util.ArrayList<WeekDay>();
+        for(int i=0;i<7;i++){LocalDate d=monday.plusDays(i);var dow=d.getDayOfWeek().getValue();out.add(new WeekDay(resolver.resolve(id,d,bases,dailies),"月火水木金土日".substring(dow-1,dow),dow>=6));}
+        return out;
     }
     public CopyResult copyTimes(SessionService.Handle h,StaffPrincipal a,long id,Kind kind,LocalDate date){
         try{if(kind==null||!dateValid(date))return new CopyResult(Status.INVALID_INPUT,null);var r=readView(h,a,id);if(r.status()!=Status.READY)return new CopyResult(r.status(),null);var s=r.snapshot();

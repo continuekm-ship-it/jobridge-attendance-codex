@@ -103,4 +103,8 @@ class ScheduleWebTests {
             public UserRepository.WriteResult change(StaffPrincipal a,UserRegistrationTokenStore.Binding b,Instant n,String address){throw new UnsupportedOperationException();}
         };}
     }
+    @Test void weeklyOverviewListsSevenDaysMondayToSunday()throws Exception{var r=mvc.perform(getView(session(),"/schedules/daily",today())).andExpect(status().isOk()).andReturn();var b=html(r);
+        assertTrue(b.contains("週間予定（表示のみ）"));assertTrue(b.contains("前の週"));assertTrue(b.contains("次の週"));
+        for(String y:new String[]{"月","火","水","木","金","土","日"})assertTrue(b.contains("<td>"+y+"</td>"),y);
+        assertTrue(b.contains("href=\"/schedules/daily?"));}
 }

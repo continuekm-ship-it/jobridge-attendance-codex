@@ -3,7 +3,7 @@
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>基本予定</title><th:block th:replace="~{fragments/theme :: theme}"></th:block></head>
 <body><th:block th:replace="~{fragments/nav :: nav}"></th:block><h1>基本予定</h1>
 <p>利用者ID：<span th:text="${user.id()}"></span>　氏名：<span th:text="${user.name()}"></span>　状態：<span th:text="${user.status()}"></span></p>
-<p><a th:href="@{/users/{id}(id=${user.id()})}">利用者詳細</a>　<a th:href="@{/schedules(userId=${user.id()})}">基本予定</a>　<a th:href="@{/schedules/daily(userId=${user.id()})}">日別予定</a></p>
+<p><a th:href="@{/users/{id}(id=${user.id()})}">利用者詳細</a>　<a th:href="@{/schedules(userId=${user.id()})}">基本予定</a>　<a th:href="@{/schedules/daily(userId=${user.id()})}">日別予定</a>　<a th:href="@{/schedules/daily#week(userId=${user.id()})}">週間予定</a></p>
 <h2>現在適用中の基本予定</h2><p>適用元：<span th:text="${baseView.current().source()}"></span>　開始：<span th:text="${baseView.current().startTime()}"></span>　終了：<span th:text="${baseView.current().endTime()}"></span></p>
 <table><thead><tr><th>対象日</th><th>開始</th><th>終了</th><th>version</th><th>操作</th></tr></thead><tbody><tr th:each="row : ${currentRows}"><td th:text="${row.effectiveFromDate()}"></td><td th:text="${row.startTime()}"></td><td th:text="${row.endTime()}"></td><td th:text="${row.version()}"></td><td><a th:href="@{/schedules#edit(userId=${user.id()},date=${row.effectiveFromDate()},editId=${row.id()})}">詳細／編集</a></td></tr></tbody></table>
 <h2>将来予定</h2>
